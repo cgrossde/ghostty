@@ -67,11 +67,11 @@ tabs() {
   echo "== New commits (excluding upstream merges)"
   git log --oneline --no-merges "local..$ref" --not upstream/main
   echo; echo "== Files touched outside the Quick Terminal UI"
-  # Diff against local (which already has upstream), so upstream changes adrum merged don't show.
-  git diff --stat local "$ref" -- . ':!macos/Sources/Features/QuickTerminal' ':!README.md' ':!local-build.sh' | tail -20
+  # Three-dot: only what the branch added since it last shared history with local.
+  git diff --stat "local...$ref" -- . ':!macos/Sources/Features/QuickTerminal' ':!README.md' ':!local-build.sh' | tail -20
   echo; echo "== Added lines using sensitive APIs"
-  git diff local "$ref" -- . ':!local-build.sh' | grep '^+' | grep -nE 'Process\(|NSTask|/bin/|osascript|AppleScript|URLSession|https?://|NSWorkspace|FileManager|write\(to|Keychain|SecItem|dlopen|CGEvent|AXIs|entitlement|curl|wget|std\.process|std\.http|ChildProcess|execve' || echo "(none)"
-  echo; read -r -p "Merge $ref into local? Full diff: git diff $base $ref  [y/N] " ok
+  git diff "local...$ref" -- . ':!local-build.sh' | grep '^+' | grep -nE 'Process\(|NSTask|/bin/|osascript|AppleScript|URLSession|https?://|NSWorkspace|FileManager|write\(to|Keychain|SecItem|dlopen|CGEvent|AXIs|entitlement|curl|wget|std\.process|std\.http|ChildProcess|execve' || echo "(none)"
+  echo; read -r -p "Merge $ref into local? Full diff: git diff local...$ref  [y/N] " ok
   [[ "$ok" == y ]] || { echo "not merged"; return; }
   git merge --no-edit "$ref"
   git push --quiet origin local
