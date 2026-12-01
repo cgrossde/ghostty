@@ -2,12 +2,19 @@
 # Local macOS build of Ghostty with Quick Terminal tabs (PR #9857).
 #
 # Branch `local` = adrum/next (the PR + adrum's follow-up fixes)
-#                + upstream/main (latest Ghostty).
+#                + upstream/main (latest Ghostty)
+#                + our own feature branches on the fork (FEATURES below).
+# Each feature lives on its own branch in origin (cgrossde/ghostty), so it can
+# be updated, rebased or dropped on its own. `local` only ever merges them.
 #
-#   ./local-build.sh update    merge the latest adrum/next and upstream/main, push to fork
+#   ./local-build.sh update    merge adrum/next, upstream/main and FEATURES; push to fork
 #   ./local-build.sh build     build Ghostty.app (ReleaseFast, native arch)
 #   ./local-build.sh install   sign and install to /Applications (quits running Ghostty)
 #   ./local-build.sh           all three
+#
+# New feature: branch off `local`, commit, `git push origin <branch>`,
+# add it to FEATURES. To drop one, remove it from FEATURES and rebuild
+# `local` (git reset --hard adrum/next, then ./local-build.sh update).
 #
 # Merge conflicts: rerere is enabled, so a conflict resolved once is
 # replayed automatically next time. Resolve, `git commit`, re-run.
@@ -16,6 +23,9 @@ cd "$(dirname "$0")"
 
 TAB_REMOTE=adrum          # https://github.com/adrum/ghostty
 TAB_BRANCH=next           # PR branch + fixes; use feat/quickterm-with-tab for the bare PR
+FEATURES=(              # branches on origin merged into local, in order
+  feat/qt-sidebar
+)
 SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"
 APP=macos/build/ReleaseLocal/Ghostty.app
 DEST=/Applications/Ghostty.app
@@ -27,6 +37,14 @@ update() {
   git fetch --quiet upstream
   git merge --no-edit "$TAB_REMOTE/$TAB_BRANCH"
   git merge --no-edit upstream/main
+  git fetch --quiet origin
+  for f in "${FEATURES[@]}"; do
+    if git rev-parse --verify --quiet "origin/$f" >/dev/null; then
+      git merge --no-edit "origin/$f"
+    else
+      echo "skip $f (not on origin yet)"
+    fi
+  done
   git push --quiet origin local
   echo "Tab changes not yet in local (none = up to date):"
   git log --oneline --no-merges "local..$TAB_REMOTE/feat/quickterm-with-tab" | head
