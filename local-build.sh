@@ -13,8 +13,8 @@
 #   ./local-build.sh           all three
 #
 # New feature: branch off `local`, commit, `git push origin <branch>`,
-# add it to FEATURES. To drop one, remove it from FEATURES and rebuild
-# `local` (git reset --hard adrum/next, then ./local-build.sh update).
+# add it to FEATURES. To drop one, remove it from FEATURES and
+# `git revert -m 1 <its merge commit>` on local.
 #
 # Merge conflicts: rerere is enabled, so a conflict resolved once is
 # replayed automatically next time. Resolve, `git commit`, re-run.
