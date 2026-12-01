@@ -9,7 +9,7 @@ extension UTType {
 }
 
 /// Where the quick terminal tab bar is placed relative to the terminal.
-enum QuickTerminalTabBarPosition {
+enum QuickTerminalTabBarPosition: String {
     /// A horizontal bar above the terminal.
     case top
     /// A vertical sidebar left of the terminal.

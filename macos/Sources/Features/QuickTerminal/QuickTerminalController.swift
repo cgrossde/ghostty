@@ -49,6 +49,9 @@ class QuickTerminalController: BaseTerminalController {
     /// The configuration derived from the Ghostty config so we don't need to rely on references.
     private var derivedConfig: DerivedConfig
 
+    /// Where the tab bar is shown. Published so the view updates on config reload.
+    @Published private(set) var tabBarPosition: QuickTerminalTabBarPosition = .top
+
     /// Tracks if we're currently handling a manual resize to prevent recursion
     private var isHandlingResize: Bool = false
 
@@ -103,6 +106,7 @@ class QuickTerminalController: BaseTerminalController {
     ) {
         self.position = position
         self.derivedConfig = DerivedConfig(ghostty.config)
+        self.tabBarPosition = derivedConfig.quickTerminalTabBarPosition
         // The window we manage is not restorable if we've specified a command
         // to execute. We do this because the restored window is meaningless at the
         // time of writing this: it'd just restore to a shell in the same directory
@@ -861,6 +865,7 @@ class QuickTerminalController: BaseTerminalController {
 
         // Update our derived config
         self.derivedConfig = DerivedConfig(config)
+        self.tabBarPosition = derivedConfig.quickTerminalTabBarPosition
 
         syncAppearance()
 
@@ -884,6 +889,7 @@ class QuickTerminalController: BaseTerminalController {
 
     private struct DerivedConfig {
         let quickTerminalScreen: QuickTerminalScreen
+        let quickTerminalTabBarPosition: QuickTerminalTabBarPosition
         let quickTerminalAnimationDuration: Double
         let quickTerminalAutoHide: Bool
         let quickTerminalSpaceBehavior: QuickTerminalSpaceBehavior
@@ -893,6 +899,7 @@ class QuickTerminalController: BaseTerminalController {
 
         init() {
             self.quickTerminalScreen = .main
+            self.quickTerminalTabBarPosition = .top
             self.quickTerminalAnimationDuration = 0.2
             self.quickTerminalAutoHide = true
             self.quickTerminalSpaceBehavior = .move
@@ -903,6 +910,7 @@ class QuickTerminalController: BaseTerminalController {
 
         init(_ config: Ghostty.Config) {
             self.quickTerminalScreen = config.quickTerminalScreen
+            self.quickTerminalTabBarPosition = config.quickTerminalTabBarPosition
             self.quickTerminalAnimationDuration = config.quickTerminalAnimationDuration
             self.quickTerminalAutoHide = config.quickTerminalAutoHide
             self.quickTerminalSpaceBehavior = config.quickTerminalSpaceBehavior

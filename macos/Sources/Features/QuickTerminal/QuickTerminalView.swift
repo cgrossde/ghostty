@@ -2,16 +2,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct QuickTerminalView: View {
-    // TEMP: replaced by config in next step
-    static let defaultTabBarPosition: QuickTerminalTabBarPosition = .left
-
     let ghostty: Ghostty.App
 
-    var controller: QuickTerminalController
+    @ObservedObject var controller: QuickTerminalController
     @ObservedObject var tabManager: QuickTerminalTabManager
 
     /// Where the tab bar is shown relative to the terminal.
-    var tabBarPosition: QuickTerminalTabBarPosition = Self.defaultTabBarPosition
+    private var tabBarPosition: QuickTerminalTabBarPosition { controller.tabBarPosition }
 
     /// Width of the tab bar when it is shown as a sidebar (`.left`).
     var sidebarWidth: CGFloat = QuickTerminalTabBarView.Constants.defaultSidebarWidth
