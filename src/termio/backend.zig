@@ -110,6 +110,21 @@ pub const Backend = union(Kind) {
             .exec => |*exec| exec.getProcessInfo(info),
         };
     }
+
+    /// True if a job other than the shell is in the foreground.
+    pub fn hasForegroundJob(self: *Backend) bool {
+        return switch (self.*) {
+            .exec => |*exec| exec.hasForegroundJob(),
+        };
+    }
+
+    /// Send SIGHUP to the foreground job, leaving the shell running.
+    /// Returns true if a job was signaled.
+    pub fn hangupForegroundJob(self: *Backend) bool {
+        return switch (self.*) {
+            .exec => |*exec| exec.hangupForegroundJob(),
+        };
+    }
 };
 
 /// Termio thread data. See termio.ThreadData for docs.

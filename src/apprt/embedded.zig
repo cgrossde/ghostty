@@ -2017,6 +2017,34 @@ pub const CAPI = struct {
 
     /// Returns the PTY name for the surface. The returned string must be
     /// freed by the caller via ghostty_string_free.
+    /// True if a job other than the shell is in the surface's foreground.
+    export fn ghostty_surface_has_foreground_job(surface: *Surface) bool {
+        return surface.core_surface.io.hasForegroundJob();
+    }
+
+    /// Send SIGHUP to the surface's foreground job, leaving the shell
+    /// running so it can print its exit output. Returns true if signaled.
+    export fn ghostty_surface_hangup_foreground_job(surface: *Surface) bool {
+        return surface.core_surface.io.hangupForegroundJob();
+    }
+
+    /// Recent primary-screen output as VT sequences (see
+    /// `Surface.dumpRecentOutput`). Free with ghostty_string_free.
+    export fn ghostty_surface_dump_recent_output(surface: *Surface) String {
+        const data = surface.core_surface.dumpRecentOutput(
+            surface.app.core_app.alloc,
+        ) catch |err| {
+            log.err("error dumping recent output err={}", .{err});
+            return .empty;
+        } orelse return .empty;
+        return .fromSlice(data);
+    }
+
+    /// Process bytes as though the pty had written them.
+    export fn ghostty_surface_feed_output(surface: *Surface, ptr: [*]const u8, len: usize) void {
+        surface.core_surface.feedOutput(ptr[0..len]);
+    }
+
     export fn ghostty_surface_tty_name(surface: *Surface) String {
         const tty_name = surface.core_surface.getProcessInfo(.tty_name) orelse return .empty;
         const copy = surface.app.core_app.alloc.dupeSentinel(u8, tty_name, 0) catch |err| {

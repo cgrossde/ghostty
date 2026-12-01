@@ -857,3 +857,13 @@ pub const ThreadData = struct {
 pub fn getProcessInfo(self: *Termio, comptime info: ProcessInfo) ?ProcessInfo.Type(info) {
     return self.backend.getProcessInfo(info);
 }
+
+/// See `Backend.hasForegroundJob`.
+pub fn hasForegroundJob(self: *Termio) bool {
+    return self.backend.hasForegroundJob();
+}
+
+/// See `Backend.hangupForegroundJob`.
+pub fn hangupForegroundJob(self: *Termio) bool {
+    return self.backend.hangupForegroundJob();
+}

@@ -1264,6 +1264,34 @@ const Subprocess = struct {
         const pty = &(self.pty orelse return null);
         return pty.getProcessInfo(info);
     }
+
+    /// The foreground process group of the pty when it is not the shell
+    /// itself, i.e. a job such as an editor or agent is running in the
+    /// foreground. Null when the shell is in the foreground or unknown.
+    pub fn foregroundJob(self: *Subprocess) ?c.pid_t {
+        if (comptime builtin.target.os.tag == .windows) return null;
+        const process = self.process orelse return null;
+        const shell: c.pid_t = switch (process) {
+            .fork_exec => |cmd| cmd.pid orelse return null,
+            .flatpak => return null,
+        };
+        const fg: c.pid_t = @intCast(self.getProcessInfo(.foreground_pid) orelse return null);
+        return if (fg == shell) null else fg;
+    }
+
+    /// Send SIGHUP to the foreground job (see `foregroundJob`), leaving
+    /// the shell running. Returns true if a job was signaled.
+    pub fn hangupForegroundJob(self: *Subprocess) bool {
+        if (comptime builtin.target.os.tag == .windows) return false;
+        const pgid = self.foregroundJob() orelse return false;
+        return switch (posix.errno(c.killpg(pgid, c.SIGHUP))) {
+            .SUCCESS => true,
+            else => |err| err: {
+                log.warn("error hanging up foreground job pgid={} err={}", .{ pgid, err });
+                break :err false;
+            },
+        };
+    }
 };
 
 /// The read thread works with a companion gather thread to form a two-stage
@@ -2061,6 +2089,16 @@ fn appendEnvAlways(
 /// not available on a particular platform.
 pub fn getProcessInfo(self: *Exec, comptime info: ProcessInfo) ?ProcessInfo.Type(info) {
     return self.subprocess.getProcessInfo(info);
+}
+
+/// See `Subprocess.foregroundJob`.
+pub fn hasForegroundJob(self: *Exec) bool {
+    return self.subprocess.foregroundJob() != null;
+}
+
+/// See `Subprocess.hangupForegroundJob`.
+pub fn hangupForegroundJob(self: *Exec) bool {
+    return self.subprocess.hangupForegroundJob();
 }
 
 test "execCommand darwin: shell command" {
