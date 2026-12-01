@@ -272,6 +272,12 @@ extension QuickTerminalTabBarView {
         static let addNewTabButtonSize: CGFloat = 50
         static let dropPlaceholderWidth: CGFloat = QuickTerminalTabItemView.Constants.minWidth
         static let defaultSidebarWidth: CGFloat = 200
+        static let minSidebarWidth: CGFloat = 120
+        static let maxSidebarWidth: CGFloat = 400
+        /// The sidebar never takes more than this fraction of the container width.
+        static let maxSidebarFraction: CGFloat = 0.4
+        /// UserDefaults key for the user's preferred sidebar width.
+        static let sidebarWidthKey = "QuickTerminalSidebarWidth"
     }
 }
 
