@@ -2233,22 +2233,69 @@ fn resolvePathForOpening(
     self: *Surface,
     path: []const u8,
 ) Allocator.Error!?[]const u8 {
-    if (!std.fs.path.isAbsolute(path)) {
-        const terminal_pwd = self.io.terminal.getPwd() orelse {
-            return null;
-        };
+    if (try self.resolveExistingPath(path)) |resolved| return resolved;
 
-        const resolved = try std.fs.path.resolve(self.alloc, &.{ terminal_pwd, path });
+    // Tools print locations as "file:line" or "file:line:col". When the
+    // text as a whole is not a file, try it without that suffix.
+    const stripped = stripLineSuffix(path);
+    if (stripped.len == path.len) return null;
+    return try self.resolveExistingPath(stripped);
+}
 
-        std.Io.Dir.accessAbsolute(global.io(), resolved, .{}) catch {
-            self.alloc.free(resolved);
-            return null;
-        };
+/// Resolve `path` to an absolute path that exists, expanding a leading
+/// `~/` and resolving relative paths against the terminal's pwd.
+fn resolveExistingPath(
+    self: *Surface,
+    path: []const u8,
+) Allocator.Error!?[]const u8 {
+    var home_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const expanded: []const u8 = if (std.mem.startsWith(u8, path, "~/")) expanded: {
+        var environ_map = global.environMap() catch return null;
+        defer environ_map.deinit();
+        break :expanded internal_os.expandHome(
+            global.io(),
+            &environ_map,
+            path,
+            &home_buf,
+        ) catch return null;
+    } else path;
 
-        return resolved;
+    const resolved = if (std.fs.path.isAbsolute(expanded))
+        try self.alloc.dupe(u8, expanded)
+    else resolved: {
+        const terminal_pwd = self.io.terminal.getPwd() orelse return null;
+        break :resolved try std.fs.path.resolve(self.alloc, &.{ terminal_pwd, expanded });
+    };
+
+    std.Io.Dir.accessAbsolute(global.io(), resolved, .{}) catch {
+        self.alloc.free(resolved);
+        return null;
+    };
+
+    return resolved;
+}
+
+/// Strip a trailing ":line" or ":line:col" from a path.
+fn stripLineSuffix(path: []const u8) []const u8 {
+    var end = path.len;
+    for (0..2) |_| {
+        const colon = std.mem.lastIndexOfScalar(u8, path[0..end], ':') orelse break;
+        const digits = path[colon + 1 .. end];
+        if (digits.len == 0) break;
+        for (digits) |ch| if (!std.ascii.isDigit(ch)) return path[0..end];
+        end = colon;
     }
+    return path[0..end];
+}
 
-    return null;
+test stripLineSuffix {
+    const testing = std.testing;
+    try testing.expectEqualStrings("src/main.zig", stripLineSuffix("src/main.zig"));
+    try testing.expectEqualStrings("src/main.zig", stripLineSuffix("src/main.zig:12"));
+    try testing.expectEqualStrings("src/main.zig", stripLineSuffix("src/main.zig:12:5"));
+    try testing.expectEqualStrings("a:1", stripLineSuffix("a:1:2:3"));
+    try testing.expectEqualStrings("notes:draft", stripLineSuffix("notes:draft"));
+    try testing.expectEqualStrings("file:", stripLineSuffix("file:"));
 }
 
 /// Returns the x/y coordinate of where the IME (Input Method Editor)
@@ -4566,7 +4613,42 @@ fn linkAtPin(
         }
     }
 
+    // Like iTerm2, fall back to the word under the cursor when it names a
+    // file or folder that exists. Bare names such as README.md have no "/"
+    // for the path regex to anchor on. Only with the link modifier held,
+    // since this touches the file system.
+    if (mouse_mods) |mods| if (mods.equal(input.ctrlOrSuper(.{}))) {
+        if (try self.existingPathWordAt(mouse_pin)) |sel| {
+            return .{ .action = .open, .selection = sel };
+        }
+    };
+
     return null;
+}
+
+/// The word at `pin` if it names an existing file or folder (see
+/// `resolvePathForOpening`), without trailing sentence periods.
+///
+/// Requires the renderer state mutex is held.
+fn existingPathWordAt(self: *Surface, pin: terminal.Pin) !?terminal.Selection {
+    const screen: *terminal.Screen = self.renderer_state.terminal.screens.active;
+    const sel = screen.selectWord(pin, self.config.selection_word_chars) orelse return null;
+    const word = try screen.selectionString(self.alloc, .{ .sel = sel, .trim = false });
+    defer self.alloc.free(word);
+
+    const name = std.mem.trimEnd(u8, word, ".");
+    if (name.len == 0) return null;
+    const resolved = try self.resolvePathForOpening(name) orelse return null;
+    self.alloc.free(resolved);
+
+    // Drop the trimmed periods from the selection so a click opens `name`.
+    var end = sel.end();
+    const trimmed = word.len - name.len;
+    if (trimmed > 0) {
+        if (end.x < trimmed) return null;
+        end.x -= @intCast(trimmed);
+    }
+    return terminal.Selection.init(sel.start(), end, false);
 }
 
 /// This returns the mouse mods to consider for link highlighting or
