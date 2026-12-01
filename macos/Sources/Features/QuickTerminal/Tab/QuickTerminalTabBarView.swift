@@ -83,7 +83,7 @@ struct QuickTerminalTabBarView: View {
                 renderTabBar()
                 renderAddNewTabButton()
             }
-            .background(tabBarBackgroundColor)
+            .background(QuickTerminalSidebarBackground())
         }
     }
 
@@ -96,6 +96,7 @@ struct QuickTerminalTabBarView: View {
                             renderDraggableTab(tab, at: index)
                         }
                     }
+                    .padding(.vertical, position == .left ? Constants.sidebarVerticalPadding : 0)
                     .frame(
                         minWidth: position == .top ? geometry.size.width : nil,
                         maxWidth: position == .left ? geometry.size.width : nil,
@@ -186,11 +187,37 @@ struct QuickTerminalTabBarView: View {
         case .left:
             Rectangle()
                 .fill(Color.clear)
-                .frame(height: tabManager.draggedTabHeight ?? Constants.height)
+                .frame(height: tabManager.draggedTabHeight ?? QuickTerminalTabItemView.Constants.sidebarRowHeight)
         }
     }
 
     @ViewBuilder private func renderAddNewTabButton() -> some View {
+        switch position {
+        case .top: renderBarAddNewTabButton()
+        case .left: renderSidebarAddNewTabButton()
+        }
+    }
+
+    @ViewBuilder private func renderSidebarAddNewTabButton() -> some View {
+        Button {
+            tabManager.addNewTab()
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: Constants.sidebarAddNewTabButtonFontSize))
+                .foregroundColor(Color(nsColor: isHoveringNewTabButton ? .labelColor : .secondaryLabelColor))
+                .padding(.horizontal, QuickTerminalTabItemView.Constants.sidebarRowInset + QuickTerminalTabItemView.Constants.sidebarRowPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: QuickTerminalTabItemView.Constants.sidebarRowHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering in
+            isHoveringNewTabButton = isHovering
+        }
+        .help("Create a new Tab")
+    }
+
+    @ViewBuilder private func renderBarAddNewTabButton() -> some View {
         Button {
             tabManager.addNewTab()
         } label: {
@@ -254,14 +281,12 @@ struct QuickTerminalTabBarView: View {
         .frame(maxWidth: .infinity)
         // In the sidebar the stack proposes no height; pin rows to the item
         // height (and let them collapse to 0 while being dragged elsewhere).
-        .frame(
-            minHeight: position == .left ? 0 : nil,
-            idealHeight: position == .left ? QuickTerminalTabItemView.Constants.height : nil,
-            maxHeight: position == .left ? QuickTerminalTabItemView.Constants.height : nil
-        )
+        .modifier(QuickTerminalSidebarRowHeight(tab: tab, isEnabled: position == .left))
 
-        Divider()
-            .background(Color(NSColor.separatorColor))
+        if position == .top {
+            Divider()
+                .background(Color(NSColor.separatorColor))
+        }
     }
 }
 
@@ -271,6 +296,8 @@ extension QuickTerminalTabBarView {
         static let addNewTabButtonHorizontalPadding: CGFloat = 8
         static let addNewTabButtonSize: CGFloat = 50
         static let dropPlaceholderWidth: CGFloat = QuickTerminalTabItemView.Constants.minWidth
+        static let sidebarVerticalPadding: CGFloat = 6
+        static let sidebarAddNewTabButtonFontSize: CGFloat = 13
         static let defaultSidebarWidth: CGFloat = 200
         static let minSidebarWidth: CGFloat = 120
         static let maxSidebarWidth: CGFloat = 400
@@ -279,6 +306,20 @@ extension QuickTerminalTabBarView {
         /// UserDefaults key for the user's preferred sidebar width.
         static let sidebarWidthKey = "QuickTerminalSidebarWidth"
     }
+}
+
+/// The native sidebar material behind the `.left` tab bar. Blends behind the
+/// window so it stays legible (blurred) with a translucent terminal background.
+private struct QuickTerminalSidebarBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
 // MARK: - Context Menu

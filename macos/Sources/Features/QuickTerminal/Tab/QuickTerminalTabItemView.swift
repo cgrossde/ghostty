@@ -72,22 +72,12 @@ struct QuickTerminalTabItemView: View {
     private var secondaryForeground: Color { primaryForeground.opacity(0.6) }
 
     var body: some View {
-        HStack(spacing: Constants.horizontalSpacing) {
-            renderCloseButton()
-            renderTitle()
-            renderColorIndicator()
-            if let shortcut = shortcut {
-                renderShortcut(shortcut)
+        Group {
+            switch position {
+            case .top: renderBarTab()
+            case .left: renderSidebarRow()
             }
         }
-        .padding(.horizontal, Constants.horizontalPadding)
-        .frame(height: Constants.height)
-        .frame(minWidth: position == .top ? Constants.minWidth : nil, maxWidth: .infinity)
-        .background(
-            Rectangle()
-                .fill(backgroundColor)
-                .onMiddleClick(perform: onClose)
-        )
         .onHover { isHovering in
             self.isHovering = isHovering
         }
@@ -104,6 +94,121 @@ struct QuickTerminalTabItemView: View {
                 onSelect()
             }
         }
+    }
+
+    @ViewBuilder private func renderBarTab() -> some View {
+        HStack(spacing: Constants.horizontalSpacing) {
+            renderCloseButton()
+            renderTitle()
+            renderColorIndicator()
+            if let shortcut = shortcut {
+                renderShortcut(shortcut)
+            }
+        }
+        .padding(.horizontal, Constants.horizontalPadding)
+        .frame(height: Constants.height)
+        .frame(minWidth: position == .top ? Constants.minWidth : nil, maxWidth: .infinity)
+        .background(
+            Rectangle()
+                .fill(backgroundColor)
+                .onMiddleClick(perform: onClose)
+        )
+    }
+
+    // MARK: Sidebar
+
+    /// Fill of the selected sidebar row: white in light mode, a light wash in dark mode.
+    private static let sidebarSelectionColor = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? .white.withAlphaComponent(0.14)
+            : .white
+    })
+
+    private var sidebarRowBackground: Color {
+        if isHighlighted { return Self.sidebarSelectionColor }
+        if isHovering { return Color.primary.opacity(0.06) }
+        return Color.clear
+    }
+
+    /// The dot after the title: the status color wins over the user tab color.
+    private var sidebarDotColor: Color? {
+        tab.sidebarStatus?.color ?? tab.tabColor.displayColor.map { Color($0) }
+    }
+
+    /// A sidebar row styled like a macOS source list: a title with an optional
+    /// status line, the shortcut on the trailing edge (replaced by the close
+    /// button on hover) and a rounded pill for the selected/hovered row.
+    @ViewBuilder private func renderSidebarRow() -> some View {
+        HStack(spacing: Constants.horizontalSpacing) {
+            VStack(alignment: .leading, spacing: Constants.sidebarLineSpacing) {
+                HStack(spacing: Constants.sidebarDotSpacing) {
+                    Text(displayTitle)
+                        .font(.system(size: Constants.sidebarTitleFontSize))
+                        .foregroundColor(Color(nsColor: .labelColor))
+                        .lineLimit(Constants.titleLineLimit)
+                        .truncationMode(.tail)
+                    if let color = sidebarDotColor {
+                        Circle()
+                            .fill(color)
+                            .frame(width: Constants.sidebarDotSize, height: Constants.sidebarDotSize)
+                    }
+                }
+                if let status = tab.sidebarStatus {
+                    Text(status.text)
+                        .font(.system(size: Constants.sidebarStatusFontSize))
+                        .foregroundColor(status.color)
+                        .lineLimit(Constants.titleLineLimit)
+                        .truncationMode(.tail)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            ZStack(alignment: .trailing) {
+                if let shortcut = shortcut {
+                    Text(shortcut.description)
+                        .font(.system(size: Constants.sidebarTitleFontSize))
+                        .foregroundColor(Color(nsColor: .secondaryLabelColor))
+                        .opacity(isHovering ? 0 : 1)
+                }
+                renderSidebarCloseButton()
+            }
+        }
+        .padding(.horizontal, Constants.sidebarRowPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: Constants.sidebarRowCornerRadius, style: .continuous)
+                .fill(sidebarRowBackground)
+                .shadow(color: .black.opacity(isHighlighted ? 0.12 : 0), radius: 1, y: 0.5)
+                .onMiddleClick(perform: onClose)
+        )
+        .padding(.horizontal, Constants.sidebarRowInset)
+        .padding(.vertical, Constants.sidebarRowVerticalInset)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private func renderSidebarCloseButton() -> some View {
+        Button(action: onClose) {
+            Image(systemName: "xmark")
+                .font(.system(size: Constants.closeButtonFontSize, weight: .semibold))
+                .foregroundColor(Color(nsColor: isHoveringCloseButton ? .labelColor : .secondaryLabelColor))
+                .frame(width: Constants.sidebarCloseButtonSize, height: Constants.sidebarCloseButtonSize)
+                .background(
+                    Circle()
+                        .fill(Color.primary.opacity(isHoveringCloseButton ? 0.1 : 0))
+                )
+        }
+        .buttonStyle(PlainButtonStyle())
+        .onHover { isHoveringCloseButton in
+            self.isHoveringCloseButton = isHoveringCloseButton
+        }
+        .help("Click to close this tab; Option-click to close all tabs except this one")
+        .opacity(isHovering ? 1 : 0)
+        .allowsHitTesting(isHovering)
+    }
+
+    /// The height of a sidebar row: taller when it shows a status line.
+    static func sidebarRowHeight(for tab: QuickTerminalTab) -> CGFloat {
+        tab.sidebarStatus == nil ? Constants.sidebarRowHeight : Constants.sidebarTwoLineRowHeight
     }
 
     @ViewBuilder private func renderCloseButton() -> some View {
@@ -162,5 +267,30 @@ extension QuickTerminalTabItemView {
         static let shortcutFontSize: CGFloat = 11
         static let colorIndicatorSize: CGFloat = 6
         static let titleLineLimit: Int = 1
+        static let sidebarRowHeight: CGFloat = 30
+        static let sidebarTwoLineRowHeight: CGFloat = 42
+        static let sidebarRowInset: CGFloat = 6
+        static let sidebarRowVerticalInset: CGFloat = 1
+        static let sidebarRowPadding: CGFloat = 8
+        static let sidebarRowCornerRadius: CGFloat = 9
+        static let sidebarLineSpacing: CGFloat = 0
+        static let sidebarTitleFontSize: CGFloat = 13
+        static let sidebarStatusFontSize: CGFloat = 11
+        static let sidebarDotSize: CGFloat = 8
+        static let sidebarDotSpacing: CGFloat = 6
+        static let sidebarCloseButtonSize: CGFloat = 16
+    }
+}
+
+/// Pins a sidebar row to its height, tracking the tab's status line. The row
+/// is hosted in an AppKit view that has no intrinsic height; it may still
+/// collapse to 0 while being dragged elsewhere.
+struct QuickTerminalSidebarRowHeight: ViewModifier {
+    @ObservedObject var tab: QuickTerminalTab
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        let height: CGFloat? = isEnabled ? QuickTerminalTabItemView.sidebarRowHeight(for: tab) : nil
+        content.frame(minHeight: isEnabled ? 0 : nil, idealHeight: height, maxHeight: height)
     }
 }
