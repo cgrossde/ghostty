@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 struct QuickTerminalView: View {
     typealias Constants = QuickTerminalTabBarView.Constants
 
+    /// Width of the line between the sidebar and the terminal.
+    static let dividerWidth: CGFloat = 2
+
     let ghostty: Ghostty.App
 
     /// Not observed: the controller publishes many unrelated changes (surface tree,
@@ -58,7 +61,10 @@ struct QuickTerminalView: View {
                 case .left:
                     QuickTerminalTabBarView(ghostty: ghostty, tabManager: tabManager, position: .left)
                         .frame(width: sidebarWidth)
-                    Divider()
+                    // Opaque so it stays visible with background-opacity < 1.
+                    Rectangle()
+                        .fill(Color(nsColor: .gray))
+                        .frame(width: Self.dividerWidth)
                 }
             }
             TerminalView(
@@ -87,18 +93,18 @@ struct QuickTerminalView: View {
         let previewWidth = sidebarDragOffset.map {
             clampedSidebarWidth(width + $0, containerWidth: containerWidth)
         }
-        let handleWidth: CGFloat = 6
+        let handleWidth: CGFloat = 8
 
         return ZStack(alignment: .leading) {
             if let previewWidth {
                 Rectangle()
                     .fill(Color.accentColor)
                     .frame(width: 2)
-                    .offset(x: previewWidth - 0.5)
+                    .offset(x: previewWidth + Self.dividerWidth / 2 - 1)
                     .allowsHitTesting(false)
             }
 
-            // Centered on the 1px divider that follows the sidebar.
+            // Centered on the divider that follows the sidebar.
             QuickTerminalSidebarResizeHandle(
                 onChanged: { sidebarDragOffset = $0 },
                 onEnded: { offset in
@@ -111,7 +117,7 @@ struct QuickTerminalView: View {
                 }
             )
             .frame(width: handleWidth)
-            .offset(x: width + 0.5 - handleWidth / 2)
+            .offset(x: width + Self.dividerWidth / 2 - handleWidth / 2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
