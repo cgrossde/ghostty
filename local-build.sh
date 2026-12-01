@@ -7,7 +7,8 @@
 # Each feature lives on its own branch in origin (cgrossde/ghostty), so it can
 # be updated, rebased or dropped on its own. `local` only ever merges them.
 #
-#   ./local-build.sh update    merge adrum/next, upstream/main and FEATURES; push to fork
+#   ./local-build.sh update    merge upstream/main and FEATURES; push to fork
+#   ./local-build.sh tabs      review new third-party tab commits (adrum), merge on "y"
 #   ./local-build.sh build     build Ghostty.app (ReleaseFast, native arch)
 #   ./local-build.sh install   sign and install to /Applications (quits running Ghostty)
 #   ./local-build.sh           all three
@@ -15,6 +16,12 @@
 # New feature: branch off `local`, commit, `git push origin <branch>`,
 # add it to FEATURES. To drop one, remove it from FEATURES and
 # `git revert -m 1 <its merge commit>` on local.
+#
+# Trust: upstream (ghostty-org) and our own fork merge automatically.
+# Third-party code (adrum) is never merged without `tabs`, which shows the
+# commits, the files touched outside the Quick Terminal UI, and any lines
+# using sensitive APIs, then asks. Anything outside macos/Sources/Features/
+# QuickTerminal (Zig, build files, entitlements, plist) deserves a real read.
 #
 # Merge conflicts: rerere is enabled, so a conflict resolved once is
 # replayed automatically next time. Resolve, `git commit`, re-run.
@@ -33,9 +40,7 @@ DEST=/Applications/Ghostty.app
 update() {
   [[ "$(git branch --show-current)" == local ]] || { echo "not on branch 'local'" >&2; exit 1; }
   git diff --quiet && git diff --cached --quiet || { echo "working tree not clean" >&2; exit 1; }
-  git fetch --quiet "$TAB_REMOTE"
   git fetch --quiet upstream
-  git merge --no-edit "$TAB_REMOTE/$TAB_BRANCH"
   git merge --no-edit upstream/main
   git fetch --quiet origin
   for f in "${FEATURES[@]}"; do
@@ -46,8 +51,30 @@ update() {
     fi
   done
   git push --quiet origin local
-  echo "Tab changes not yet in local (none = up to date):"
-  git log --oneline --no-merges "local..$TAB_REMOTE/feat/quickterm-with-tab" | head
+  git fetch --quiet "$TAB_REMOTE"
+  local n; n=$(git rev-list --count --no-merges "local..$TAB_REMOTE/$TAB_BRANCH")
+  [[ "$n" == 0 ]] || echo "$n new tab commit(s) from $TAB_REMOTE/$TAB_BRANCH: review with ./local-build.sh tabs"
+}
+
+tabs() {
+  [[ "$(git branch --show-current)" == local ]] || { echo "not on branch 'local'" >&2; exit 1; }
+  git diff --quiet && git diff --cached --quiet || { echo "working tree not clean" >&2; exit 1; }
+  git fetch --quiet "$TAB_REMOTE"
+  local ref="$TAB_REMOTE/$TAB_BRANCH" base
+  base=$(git merge-base local "$ref")
+  if [[ "$(git rev-list --count --no-merges "local..$ref")" == 0 ]]; then echo "no new tab commits"; return; fi
+  # Upstream commits adrum merged in are already trusted; show only his own work.
+  echo "== New commits (excluding upstream merges)"
+  git log --oneline --no-merges "local..$ref" --not upstream/main
+  echo; echo "== Files touched outside the Quick Terminal UI"
+  # Diff against local (which already has upstream), so upstream changes adrum merged don't show.
+  git diff --stat local "$ref" -- . ':!macos/Sources/Features/QuickTerminal' ':!README.md' ':!local-build.sh' | tail -20
+  echo; echo "== Added lines using sensitive APIs"
+  git diff local "$ref" -- . ':!local-build.sh' | grep '^+' | grep -nE 'Process\(|NSTask|/bin/|osascript|AppleScript|URLSession|https?://|NSWorkspace|FileManager|write\(to|Keychain|SecItem|dlopen|CGEvent|AXIs|entitlement|curl|wget|std\.process|std\.http|ChildProcess|execve' || echo "(none)"
+  echo; read -r -p "Merge $ref into local? Full diff: git diff $base $ref  [y/N] " ok
+  [[ "$ok" == y ]] || { echo "not merged"; return; }
+  git merge --no-edit "$ref"
+  git push --quiet origin local
 }
 
 zig_bin() {
@@ -94,8 +121,9 @@ install() {
 
 case "${1:-all}" in
   update) update ;;
+  tabs) tabs ;;
   build) build ;;
   install) install ;;
   all) update; build; install ;;
-  *) sed -n '2,13p' "$0"; exit 1 ;;
+  *) sed -n '2,14p' "$0"; exit 1 ;;
 esac
