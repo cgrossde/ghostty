@@ -8,9 +8,18 @@ extension UTType {
     static let quickTerminalTab = UTType(exportedAs: "com.mitchellh.ghostty.quickterminal.tab")
 }
 
+/// Where the quick terminal tab bar is placed relative to the terminal.
+enum QuickTerminalTabBarPosition: String {
+    /// A horizontal bar above the terminal.
+    case top
+    /// A vertical sidebar left of the terminal.
+    case left
+}
+
 struct QuickTerminalTabBarView: View {
     @ObservedObject var ghostty: Ghostty.App
     @ObservedObject var tabManager: QuickTerminalTabManager
+    var position: QuickTerminalTabBarPosition = .top
 
     @State private var isHoveringNewTabButton = false
 
@@ -61,24 +70,38 @@ struct QuickTerminalTabBarView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            renderTabBar()
-            renderAddNewTabButton()
+        switch position {
+        case .top:
+            HStack(spacing: 0) {
+                renderTabBar()
+                renderAddNewTabButton()
+            }
+            .frame(height: Constants.height)
+            .background(tabBarBackgroundColor)
+        case .left:
+            VStack(spacing: 0) {
+                renderTabBar()
+                renderAddNewTabButton()
+            }
+            .background(tabBarBackgroundColor)
         }
-        .frame(height: Constants.height)
-        .background(tabBarBackgroundColor)
     }
 
     @ViewBuilder private func renderTabBar() -> some View {
         GeometryReader { geometry in
             ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
+                ScrollView(position == .left ? .vertical : .horizontal, showsIndicators: false) {
+                    tabStackLayout {
                         ForEach(Array(tabManager.tabs.enumerated()), id: \.element.id) { index, tab in
                             renderDraggableTab(tab, at: index)
                         }
                     }
-                    .frame(minWidth: geometry.size.width)
+                    .frame(
+                        minWidth: position == .top ? geometry.size.width : nil,
+                        maxWidth: position == .left ? geometry.size.width : nil,
+                        minHeight: position == .left ? geometry.size.height : nil,
+                        alignment: position == .left ? .top : .center
+                    )
                     .animation(.easeInOut(duration: 0.2), value: tabManager.dropTargetIndex)
                     // Transparent underlay covering the whole scroll content.
                     // Its only job is to be a drop destination across the bar
@@ -107,6 +130,13 @@ struct QuickTerminalTabBarView: View {
         }
     }
 
+    private var tabStackLayout: AnyLayout {
+        switch position {
+        case .top: AnyLayout(HStackLayout(spacing: 0))
+        case .left: AnyLayout(VStackLayout(spacing: 0))
+        }
+    }
+
     @ViewBuilder private func renderDraggableTab(_ tab: QuickTerminalTab, at index: Int) -> some View {
         let isDraggedTab = tabManager.draggedTab?.id == tab.id
         let sourceIndex = tabManager.draggedTab.flatMap { drag in
@@ -127,7 +157,10 @@ struct QuickTerminalTabBarView: View {
             renderTabItem(tab, index: index)
                 .id(tab.id)
                 .opacity(0)
-                .frame(width: dropTargetIsAtSource ? nil : 0)
+                .frame(
+                    width: position == .top && !dropTargetIsAtSource ? 0 : nil,
+                    height: position == .left && !dropTargetIsAtSource ? 0 : nil
+                )
         } else {
             renderTabItem(tab, index: index)
                 .id(tab.id)
@@ -142,12 +175,19 @@ struct QuickTerminalTabBarView: View {
     }
 
     @ViewBuilder private func renderDropPlaceholder() -> some View {
-        Rectangle()
-            .fill(Color.clear)
-            .frame(
-                width: tabManager.draggedTabWidth ?? Constants.dropPlaceholderWidth,
-                height: Constants.height
-            )
+        switch position {
+        case .top:
+            Rectangle()
+                .fill(Color.clear)
+                .frame(
+                    width: tabManager.draggedTabWidth ?? Constants.dropPlaceholderWidth,
+                    height: Constants.height
+                )
+        case .left:
+            Rectangle()
+                .fill(Color.clear)
+                .frame(height: tabManager.draggedTabHeight ?? Constants.height)
+        }
     }
 
     @ViewBuilder private func renderAddNewTabButton() -> some View {
@@ -157,7 +197,8 @@ struct QuickTerminalTabBarView: View {
             Image(systemName: "plus")
                 .foregroundColor(Color(NSColor.secondaryLabelColor))
                 .padding(.horizontal, Constants.addNewTabButtonHorizontalPadding)
-                .frame(width: Constants.height, height: Constants.height)
+                .frame(width: position == .top ? Constants.height : nil, height: Constants.height)
+                .frame(maxWidth: position == .left ? .infinity : nil)
                 .background(
                     Rectangle()
                         .fill(newTabButtonBackgroundColor)
@@ -180,6 +221,7 @@ struct QuickTerminalTabBarView: View {
                 tab: tab,
                 isHighlighted: tabManager.currentTab?.id == tab.id,
                 isGlassEnabled: isGlassEnabled,
+                position: position,
                 config: ghostty.config,
                 tabsCount: tabManager.tabs.count,
                 onSelect: { tabManager.selectTab(tab) },
@@ -206,9 +248,17 @@ struct QuickTerminalTabBarView: View {
                 }
             )),
             tab: tab,
-            tabManager: tabManager
+            tabManager: tabManager,
+            position: position
         )
         .frame(maxWidth: .infinity)
+        // In the sidebar the stack proposes no height; pin rows to the item
+        // height (and let them collapse to 0 while being dragged elsewhere).
+        .frame(
+            minHeight: position == .left ? 0 : nil,
+            idealHeight: position == .left ? QuickTerminalTabItemView.Constants.height : nil,
+            maxHeight: position == .left ? QuickTerminalTabItemView.Constants.height : nil
+        )
 
         Divider()
             .background(Color(NSColor.separatorColor))
@@ -221,6 +271,13 @@ extension QuickTerminalTabBarView {
         static let addNewTabButtonHorizontalPadding: CGFloat = 8
         static let addNewTabButtonSize: CGFloat = 50
         static let dropPlaceholderWidth: CGFloat = QuickTerminalTabItemView.Constants.minWidth
+        static let defaultSidebarWidth: CGFloat = 200
+        static let minSidebarWidth: CGFloat = 120
+        static let maxSidebarWidth: CGFloat = 400
+        /// The sidebar never takes more than this fraction of the container width.
+        static let maxSidebarFraction: CGFloat = 0.4
+        /// UserDefaults key for the user's preferred sidebar width.
+        static let sidebarWidthKey = "QuickTerminalSidebarWidth"
     }
 }
 

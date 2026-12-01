@@ -2757,6 +2757,19 @@ keybind: Keybinds = .{},
 /// To enable this feature, bind the `toggle_quick_terminal` action to a key.
 @"quick-terminal-position": QuickTerminalPosition = .top,
 
+/// The position of the tab bar in the quick terminal.
+///
+/// Valid values are:
+///
+///   * `top` - A horizontal tab bar above the terminal.
+///   * `left` - A vertical sidebar to the left of the terminal. The width
+///     of the sidebar can be resized by dragging its edge and is remembered.
+///
+/// The tab bar or sidebar only appears when there is more than one tab.
+///
+/// This is only supported on macOS.
+@"quick-terminal-tab-bar-position": QuickTerminalTabBarPosition = .top,
+
 /// The size of the quick terminal.
 ///
 /// The size can be specified either as a percentage of the screen dimensions
@@ -9568,6 +9581,12 @@ pub const QuickTerminalPosition = enum {
     left,
     right,
     center,
+};
+
+/// See quick-terminal-tab-bar-position
+pub const QuickTerminalTabBarPosition = enum {
+    top,
+    left,
 };
 
 /// See quick-terminal-layer

@@ -103,16 +103,19 @@ struct DraggableTabView<Content: View>: NSViewRepresentable {
     let content: Content
     let tab: QuickTerminalTab
     let tabManager: QuickTerminalTabManager
+    var position: QuickTerminalTabBarPosition = .top
 
     func makeNSView(context: Context) -> DraggableTabNSView {
         let view = DraggableTabNSView()
         view.tab = tab
         view.tabManager = tabManager
+        view.position = position
         view.setupHostingView(content: content)
         return view
     }
 
     func updateNSView(_ nsView: DraggableTabNSView, context: Context) {
+        nsView.position = position
         nsView.updateHostingView(content: content)
     }
 }
@@ -121,6 +124,8 @@ struct DraggableTabView<Content: View>: NSViewRepresentable {
 class DraggableTabNSView: NSView {
     var tab: QuickTerminalTab!
     var tabManager: QuickTerminalTabManager!
+    /// The axis the tabs are laid out along, used to pick the drop half.
+    var position: QuickTerminalTabBarPosition = .top
     private var hostingView: NSHostingView<AnyView>?
     private var dragDelegate: QuickTerminalTabDragDelegate?
     /// The location where the drag gesture started (captured on first mouseDragged event)
@@ -176,9 +181,10 @@ class DraggableTabNSView: NSView {
         // Only initiate the drag session once
         guard tabManager.draggedTab == nil else { return }
 
-        // Set the dragged tab and capture its width
+        // Set the dragged tab and capture its size
         tabManager.draggedTab = tab
         tabManager.draggedTabWidth = bounds.width
+        tabManager.draggedTabHeight = bounds.height
 
         // Reset tracking state now that we're starting a drag session
         dragStartLocation = nil
@@ -231,9 +237,19 @@ class DraggableTabNSView: NSView {
               let dest = tabManager.tabs.firstIndex(where: { $0.id == tab.id })
         else { return [] }
 
-        // Determine if cursor is on the left or right half of the tab
+        // Determine if cursor is on the trailing half of the tab: the right
+        // half in the horizontal bar, the lower half in the sidebar.
         let locationInView = convert(sender.draggingLocation, from: nil)
-        let isOnRightHalf = locationInView.x > bounds.width / 2
+        let isOnTrailingHalf: Bool
+        switch position {
+        case .top:
+            isOnTrailingHalf = locationInView.x > bounds.width / 2
+        case .left:
+            // Non-flipped views have y growing upward, so lower means smaller y.
+            isOnTrailingHalf = isFlipped
+                ? locationInView.y > bounds.height / 2
+                : locationInView.y < bounds.height / 2
+        }
 
         // Calculate effective drop index based on cursor position
         let effectiveDest: Int
@@ -242,10 +258,10 @@ class DraggableTabNSView: NSView {
             effectiveDest = source
         } else if dest > source {
             // Dragging to the right - if on left half, drop before this tab
-            effectiveDest = isOnRightHalf ? dest : dest - 1
+            effectiveDest = isOnTrailingHalf ? dest : dest - 1
         } else {
             // Dragging to the left - if on right half, drop after this tab
-            effectiveDest = isOnRightHalf ? dest + 1 : dest
+            effectiveDest = isOnTrailingHalf ? dest + 1 : dest
         }
 
         // Set drop target index, but avoid setting it on initial pickup
