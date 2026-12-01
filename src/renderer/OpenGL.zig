@@ -103,7 +103,7 @@ const gl_debug_proc_callconv =
                 gl.c.GLDEBUGPROC,
             ).optional.child,
         ).pointer.child,
-    ).@"fn".calling_convention;
+    ).@"fn".attrs.@"callconv";
 
 fn glDebugMessageCallback(
     src: gl.c.GLenum,
@@ -285,7 +285,10 @@ pub fn present(
         if (target.exportDmabuf(self.device.display, self.egl_context)) |dmabuf| {
             return .{ .dmabuf = dmabuf };
         } else |_| {
-            log.warn("failed to export DMABUF, falling back to CPU presentation", .{});
+            log.warn(
+                "failed to export DMABUF, falling back to CPU presentation for this surface",
+                .{},
+            );
         }
     }
 
