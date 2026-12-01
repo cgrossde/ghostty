@@ -2955,7 +2955,10 @@ pub fn keyCallback(
         // 1. mouse reporting is off
         // OR
         // 2. mouse reporting is on and we are not reporting shift to the terminal
+        // OR
+        // 3. super is held: mouse reports cannot carry it, so it is ours
         if (self.io.terminal.flags.mouse_event == .none or
+            self.mouse.mods.super or
             (self.mouse.mods.shift and !self.mouseShiftCapture(false)))
         {
             // Refresh our link state
@@ -4152,6 +4155,10 @@ pub fn mouseButtonCallback(
             // then we do not do a mouse report.
             if (mods.shift and !shift_capture) break :report;
 
+            // A super-click on a link opens it on release. Keep the press
+            // from the program too so it does not see an unmatched press.
+            if (mods.super and self.mouse.over_link) break :report;
+
             // In any other mouse button scenario without shift pressed we
             // clear the selection since the underlying application can handle
             // that in any way (i.e. "scrolling").
@@ -4888,10 +4895,13 @@ pub fn cursorPosCallback(
     // 1. mouse reporting is off
     // OR
     // 2. mouse reporting is on and we are not reporting shift to the terminal
+    // OR
+    // 3. super is held: mouse reports cannot carry it, so it is ours
     if ((over_link or
         self.mouse.link_point == null or
         (self.mouse.link_point != null and !self.mouse.link_point.?.eql(pos_vp))) and
         (self.io.terminal.flags.mouse_event == .none or
+            self.mouse.mods.super or
             (self.mouse.mods.shift and !self.mouseShiftCapture(false))))
     {
         // If we were previously over a link, we always update. We do this so that if the text
