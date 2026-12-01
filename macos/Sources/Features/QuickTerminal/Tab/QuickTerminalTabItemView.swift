@@ -98,7 +98,7 @@ struct QuickTerminalTabItemView: View {
 
     @ViewBuilder private func renderBarTab() -> some View {
         HStack(spacing: Constants.horizontalSpacing) {
-            renderCloseButton()
+            renderLeadingSlot()
             renderTitle()
             renderColorIndicator()
             if let shortcut = shortcut {
@@ -147,7 +147,9 @@ struct QuickTerminalTabItemView: View {
                         .foregroundColor(Color(nsColor: .labelColor))
                         .lineLimit(Constants.titleLineLimit)
                         .truncationMode(.tail)
-                    if let color = sidebarDotColor {
+                    if let activity = tab.activity, activity.kind == .working {
+                        QuickTerminalTabProgressView(progress: activity.percent, color: .accentColor)
+                    } else if let color = sidebarDotColor {
                         Circle()
                             .fill(color)
                             .frame(width: Constants.sidebarDotSize, height: Constants.sidebarDotSize)
@@ -184,6 +186,7 @@ struct QuickTerminalTabItemView: View {
         .padding(.horizontal, Constants.sidebarRowInset)
         .padding(.vertical, Constants.sidebarRowVerticalInset)
         .contentShape(Rectangle())
+        .help(tab.activity?.message ?? "")
     }
 
     @ViewBuilder private func renderSidebarCloseButton() -> some View {
@@ -227,8 +230,69 @@ struct QuickTerminalTabItemView: View {
             self.isHoveringCloseButton = isHoveringCloseButton
         }
         .help("Click to close this tab; Option-click to close all tabs except this one")
-        .opacity(isHovering ? 1 : 0)
-        .animation(.easeInOut, value: isHovering)
+    }
+
+    /// The leading slot of a bar tab shows one thing at a time: the close
+    /// button while the cursor is over the tab, and the activity indicator
+    /// otherwise. The slot keeps its width so the title never shifts.
+    @ViewBuilder private func renderLeadingSlot() -> some View {
+        ZStack {
+            if isHovering {
+                renderCloseButton()
+            } else if let activity = tab.activity {
+                renderActivityIndicator(activity)
+            }
+        }
+        .frame(width: Constants.leadingSlotSize, height: Constants.leadingSlotSize)
+        .animation(.easeInOut(duration: 0.12), value: isHovering)
+    }
+
+    /// The indicator that tells you a tab is still working (or needs you, or
+    /// finished) while you're reading another one.
+    @ViewBuilder private func renderActivityIndicator(_ activity: QuickTerminalTab.Activity) -> some View {
+        Group {
+            switch activity.kind {
+            case .working:
+                QuickTerminalTabProgressView(
+                    progress: activity.percent,
+                    color: isHighlighted ? primaryForeground : secondaryForeground
+                )
+            case .blocked:
+                // A blocked program is not progressing, so it must not look
+                // like one: no spin, and a color that says "look at me".
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.system(size: Constants.activityIconSize))
+                    .foregroundColor(.orange)
+            case .done, .error:
+                Circle()
+                    .fill(tab.sidebarStatus?.color ?? secondaryForeground)
+                    .frame(width: Constants.colorIndicatorSize, height: Constants.colorIndicatorSize)
+            }
+        }
+        .help(Self.help(for: activity))
+        .accessibilityLabel(Self.help(for: activity))
+    }
+
+    /// The tooltip for an activity indicator. The program's own description is
+    /// untrusted text, so it is only ever appended as a label.
+    private static func help(for activity: QuickTerminalTab.Activity) -> String {
+        let label: String
+        switch activity.kind {
+        case .working:
+            label = activity.percent.map { "Running - \($0)% complete" } ?? "Running"
+        case .blocked:
+            switch activity.blockReason {
+            case .permission: label = "Waiting for your permission"
+            case .question: label = "Waiting for your answer"
+            case .auth: label = "Waiting for a credential"
+            case .none: label = "Waiting for you"
+            }
+        case .done:
+            label = "Done"
+        case .error:
+            label = "Failed"
+        }
+        return activity.message.isEmpty ? label : "\(label): \(activity.message)"
     }
 
     @ViewBuilder private func renderColorIndicator() -> some View {
@@ -266,6 +330,10 @@ extension QuickTerminalTabItemView {
         static let closeButtonFontSize: CGFloat = 10
         static let shortcutFontSize: CGFloat = 11
         static let colorIndicatorSize: CGFloat = 6
+        /// Wide enough for the close button (10pt glyph + 2pt padding each
+        /// side) so swapping in the 10pt indicator does not move the title.
+        static let leadingSlotSize: CGFloat = 14
+        static let activityIconSize: CGFloat = 10
         static let titleLineLimit: Int = 1
         static let sidebarRowHeight: CGFloat = 30
         static let sidebarTwoLineRowHeight: CGFloat = 42
