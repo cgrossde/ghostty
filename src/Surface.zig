@@ -6721,6 +6721,46 @@ pub fn getProcessInfo(self: *Surface, comptime info: ProcessInfo) ?ProcessInfo.T
     return self.io.getProcessInfo(info);
 }
 
+/// The recent output of the primary screen as VT sequences, for showing
+/// again after a relaunch: up to two screens of rows ending above the
+/// cursor row. The cursor row holds the live prompt, which the restored
+/// shell prints again. Returns null when there is nothing above the cursor.
+pub fn dumpRecentOutput(self: *Surface, alloc: Allocator) !?[:0]u8 {
+    self.renderer_state.mutex.lockUncancelable(global.io());
+    defer self.renderer_state.mutex.unlock(global.io());
+
+    const t = &self.io.terminal;
+    const screen = t.screens.get(.primary) orelse return null;
+    var bottom = screen.cursor.page_pin.up(1) orelse return null;
+    bottom.x = screen.pages.cols - 1;
+    var top = switch (bottom.upOverflow(@as(usize, screen.pages.rows) * 2 - 1)) {
+        .offset => |v| v,
+        .overflow => |v| v.end,
+    };
+    top.x = 0;
+
+    var aw: std.Io.Writer.Allocating = .init(alloc);
+    errdefer aw.deinit();
+    const ScreenFormatter = terminal.formatter.ScreenFormatter;
+    var formatter: ScreenFormatter = .init(screen, .{
+        .emit = .vt,
+        .unwrap = true,
+        .trim = true,
+        .background = t.colors.background.get(),
+        .foreground = t.colors.foreground.get(),
+        .palette = &t.colors.palette.current,
+    });
+    formatter.content = .{ .selection = terminal.Selection.init(top, bottom, false) };
+    try formatter.format(&aw.writer);
+    return try aw.toOwnedSliceSentinel(0);
+}
+
+/// Process bytes as though the pty had written them. Used to replay
+/// output saved by `dumpRecentOutput` into a restored surface.
+pub fn feedOutput(self: *Surface, data: []const u8) void {
+    self.io.processOutput(data);
+}
+
 test "queueIo frees allocated writes in readonly mode" {
     const testing = std.testing;
 

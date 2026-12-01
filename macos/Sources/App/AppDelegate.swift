@@ -415,6 +415,13 @@ class AppDelegate: NSObject,
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let reply = terminationReply()
+        guard reply == .terminateNow, saveScrollbackOnQuit else { return reply }
+        Task { await replyTerminate() }
+        return .terminateLater
+    }
+
+    private func terminationReply() -> NSApplication.TerminateReply {
         let windows = NSApplication.shared.windows
         if windows.isEmpty { return .terminateNow }
 
@@ -1450,6 +1457,42 @@ extension AppDelegate: NSMenuItemValidation {
 // MARK: - Termination Flow
 
 extension AppDelegate {
+    /// Whether quitting saves each split's recent output for the next launch.
+    private var saveScrollbackOnQuit: Bool {
+        ghostty.config.windowSaveState != "never"
+    }
+
+    /// Every surface that window restoration brings back: all terminal
+    /// windows and every Quick Terminal tab.
+    private var restorableSurfaces: [Ghostty.SurfaceView] {
+        var views = TerminalController.all.flatMap { Array($0.surfaceTree) }
+        switch quickTerminalControllerState {
+        case .initialized(let quick) where quick.restorable:
+            views += Array(quick.surfaceTree)
+            views += quick.tabManager.tabs.flatMap { Array($0.surfaceTree) }
+
+        case .pendingRestore(let state):
+            // Restored but never opened this launch: its surfaces already
+            // replayed their saved output, so save them again.
+            views += Array(state.surfaceTree)
+            views += state.tabs.flatMap { Array($0.surfaceTree) }
+
+        default:
+            break
+        }
+        var seen = Set<UUID>()
+        return views.filter { seen.insert($0.id).inserted }
+    }
+
+    /// Allow termination, first saving scrollback when enabled.
+    @MainActor
+    func replyTerminate() async {
+        if saveScrollbackOnQuit {
+            await ScrollbackRestore.save(restorableSurfaces)
+        }
+        NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
     func terminate() -> NSApplication.TerminateReply {
         let controllersNeedConfirmation = NSApplication.shared.windows
             .compactMap { $0.windowController as? BaseTerminalController }
@@ -1468,7 +1511,7 @@ extension AppDelegate {
                 )
 
                 if [.OK, .alertFirstButtonReturn].contains(response) {
-                    await NSApp.reply(toApplicationShouldTerminate: true)
+                    await replyTerminate()
                 } else {
                     await NSApp.reply(toApplicationShouldTerminate: false)
                 }
@@ -1511,7 +1554,7 @@ extension AppDelegate {
                     return
                 }
             }
-            await NSApp.reply(toApplicationShouldTerminate: true)
+            await replyTerminate()
         }
     }
 }

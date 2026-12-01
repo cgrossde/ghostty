@@ -109,7 +109,6 @@ extension QuickTerminalRestorableState.InternalState {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.focusedSurface = try container.decodeIfPresent(String.self, forKey: .focusedSurface)
-        self.surfaceTree = try container.decode(SplitTree<ViewType>.self, forKey: .surfaceTree)
         self.screenStateEntries = try container.decode(
             QuickTerminalScreenStateCache.Entries.self,
             forKey: .screenStateEntries
@@ -119,6 +118,15 @@ extension QuickTerminalRestorableState.InternalState {
             forKey: .tabs
         ) ?? []
         self.currentTabIndex = try container.decodeIfPresent(Int.self, forKey: .currentTabIndex) ?? 0
+
+        // `surfaceTree` duplicates the current tab's tree. Decoding it again
+        // would create a second set of surfaces (and shells) with the same
+        // IDs, so reuse the tab's tree when there is one.
+        if tabs.indices.contains(currentTabIndex) {
+            self.surfaceTree = tabs[currentTabIndex].surfaceTree
+        } else {
+            self.surfaceTree = try container.decode(SplitTree<ViewType>.self, forKey: .surfaceTree)
+        }
     }
 }
 
