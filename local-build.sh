@@ -10,7 +10,7 @@
 #   ./local-build.sh update    merge upstream/main and FEATURES; push to fork
 #   ./local-build.sh tabs      review new third-party tab commits (adrum), merge on "y"
 #   ./local-build.sh build     build Ghostty.app (ReleaseFast, native arch)
-#   ./local-build.sh install   sign a staged copy, then quit Ghostty, swap it into /Applications and reopen
+#   ./local-build.sh install   sign a staged copy, then quit Ghostty and swap it into /Applications
 #   ./local-build.sh           all three
 #
 # New feature: branch off `local`, commit, `git push origin <branch>`,
@@ -104,7 +104,6 @@ install() {
   ghostty_running() { ps -axo comm= | grep -xF "$DEST/Contents/MacOS/ghostty" >/dev/null; }
   local stage=macos/build/install-stage/Ghostty.app
   local log=local-debug/install.log
-  local reopen=
 
   if [[ -z "${LOCAL_BUILD_DETACHED:-}" ]]; then
     # Copy and sign a staged app while Ghostty keeps running.
@@ -134,29 +133,18 @@ install() {
       LOCAL_BUILD_DETACHED=1 nohup python3 -c \
         'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
         "$0" install >"$log" 2>&1 </dev/null &
-      echo "Ghostty quits now, gets replaced and reopens (alt+space for the Quick Terminal). Log: $log"
+      echo "Ghostty quits now and gets replaced; start it again once the log says Installed. Log: $log"
       exit 0
     fi
   else
     trap '' HUP
     osascript -e 'quit app "Ghostty"' || true
     while ghostty_running; do sleep 0.5; done
-    reopen=1
   fi
 
   rm -rf "$DEST"
   mv "$stage" "$DEST"
   echo "Installed $DEST ($(git rev-parse --short HEAD))"
-  if [[ -n "$reopen" ]]; then
-    # `open` hands our environment to the app and so to every shell in it.
-    # We often run under Claude Code, whose markers (CLAUDECODE,
-    # CLAUDE_CODE_*) would make each Claude Code started there a child
-    # session without transcripts. Launch with a minimal environment, as
-    # from the Dock; launchd adds the rest (SSH_AUTH_SOCK, XPC_*, ...).
-    env -i HOME="$HOME" USER="$USER" LOGNAME="${LOGNAME:-$USER}" \
-      SHELL="${SHELL:-/bin/zsh}" TMPDIR="${TMPDIR:-/tmp}" \
-      PATH=/usr/bin:/bin:/usr/sbin:/sbin open "$DEST"
-  fi
 }
 
 case "${1:-all}" in
