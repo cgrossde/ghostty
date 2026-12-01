@@ -32,6 +32,7 @@ TAB_REMOTE=adrum          # https://github.com/adrum/ghostty
 TAB_BRANCH=next           # PR branch + fixes; use feat/quickterm-with-tab for the bare PR
 FEATURES=(              # branches on origin merged into local, in order
   feat/qt-sidebar
+  feat/qt-tab-activity
 )
 SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"
 APP=macos/build/ReleaseLocal/Ghostty.app
