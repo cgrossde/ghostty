@@ -1,3 +1,4 @@
+import Combine
 import GhosttyKit
 import SwiftUI
 
@@ -13,6 +14,11 @@ class QuickTerminalTabManager: ObservableObject {
             if let oldTab = oldValue, let oldSurfaceTree = controller?.surfaceTree {
                 oldTab.surfaceTree = oldSurfaceTree
             }
+            // Only the selected tab can be watched; selecting a tab counts as
+            // seeing how its last run ended.
+            oldValue?.isWatched = { false }
+            currentTab?.isWatched = { [weak controller] in controller?.visible ?? false }
+            currentTab?.markSeen()
 
             guard let currentTab else { return }
 
@@ -99,6 +105,9 @@ class QuickTerminalTabManager: ObservableObject {
         controller?.undoExpiration ?? .seconds(60)
     }
 
+    /// Subscriptions set up by `observeActivity(of:)`.
+    private var activityObservers: Set<AnyCancellable> = []
+
     init(controller: QuickTerminalController, restorationState: QuickTerminalRestorableState? = nil) {
         self.controller = controller
 
@@ -127,6 +136,26 @@ class QuickTerminalTabManager: ObservableObject {
             // Skip undo registration; the initial tab is part of setup, not a user action.
             performAddNewTab(registerUndo: false)
         }
+
+        observeActivity(of: controller)
+    }
+
+    /// Keeps the selected tab's activity indicator covering all of its splits,
+    /// and clears its done/error mark when the quick terminal comes on screen.
+    /// The manager owns this because it owns the link between tabs and the
+    /// controller's surface tree; the controller stays unaware of activity.
+    private func observeActivity(of controller: QuickTerminalController) {
+        controller.$surfaceTree
+            .sink { [weak self] tree in self?.currentTab?.trackActivity(in: tree) }
+            .store(in: &activityObservers)
+
+        NotificationCenter.default
+            .publisher(for: .quickTerminalDidChangeVisibility, object: controller)
+            .sink { [weak self, weak controller] _ in
+                guard controller?.visible == true else { return }
+                self?.currentTab?.markSeen()
+            }
+            .store(in: &activityObservers)
     }
 
     /// Restores tabs from saved state. This replaces any existing tabs.
@@ -334,6 +363,7 @@ class QuickTerminalTabManager: ObservableObject {
         let previousSelection = currentTab
 
         tabs.remove(at: index)
+        tab.cancelPendingActivity()
 
         if currentTab?.id == tab.id {
             if tabs.isEmpty {
@@ -468,6 +498,7 @@ class QuickTerminalTabManager: ObservableObject {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
 
         tabs.remove(at: index)
+        tab.cancelPendingActivity()
 
         if currentTab?.id == tab.id {
             if tabs.isEmpty {
