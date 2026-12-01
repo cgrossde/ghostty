@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Local macOS build of Ghostty with Quick Terminal tabs (PR #9857).
+#
+# Branch `local` = adrum/next (the PR + adrum's follow-up fixes)
+#                + upstream/main (latest Ghostty).
+#
+#   ./local-build.sh update    merge the latest adrum/next and upstream/main, push to fork
+#   ./local-build.sh build     build Ghostty.app (ReleaseFast, native arch)
+#   ./local-build.sh install   sign and install to /Applications (quits running Ghostty)
+#   ./local-build.sh           all three
+#
+# Merge conflicts: rerere is enabled, so a conflict resolved once is
+# replayed automatically next time. Resolve, `git commit`, re-run.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+TAB_REMOTE=adrum          # https://github.com/adrum/ghostty
+TAB_BRANCH=next           # PR branch + fixes; use feat/quickterm-with-tab for the bare PR
+SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"
+APP=macos/build/ReleaseLocal/Ghostty.app
+DEST=/Applications/Ghostty.app
+
+update() {
+  [[ "$(git branch --show-current)" == local ]] || { echo "not on branch 'local'" >&2; exit 1; }
+  git diff --quiet && git diff --cached --quiet || { echo "working tree not clean" >&2; exit 1; }
+  git fetch --quiet "$TAB_REMOTE"
+  git fetch --quiet upstream
+  git merge --no-edit "$TAB_REMOTE/$TAB_BRANCH"
+  git merge --no-edit upstream/main
+  git push --quiet origin local
+  echo "Tab changes not yet in local (none = up to date):"
+  git log --oneline --no-merges "local..$TAB_REMOTE/feat/quickterm-with-tab" | head
+}
+
+zig_bin() {
+  # Use the Homebrew Zig matching build.zig.zon's minimum major.minor.
+  local want stable formula
+  want=$(sed -n 's/.*minimum_zig_version = "\([0-9]*\.[0-9]*\).*/\1/p' build.zig.zon)
+  stable=$(brew info --json=v2 zig | python3 -c 'import json,sys;print(json.load(sys.stdin)["formulae"][0]["versions"]["stable"])')
+  if [[ "$stable" == "$want".* ]]; then formula=zig; else formula="zig@$want"; fi
+  brew list "$formula" >/dev/null 2>&1 || brew install --quiet "$formula" >&2
+  echo "$(brew --prefix "$formula")/bin/zig"
+}
+
+build() {
+  xcrun -sdk macosx metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+  local zig; zig=$(zig_bin)
+  echo "Building with $("$zig" version) ..."
+  "$zig" build -Doptimize=ReleaseFast -Dxcframework-target=native
+}
+
+install() {
+  [[ -d "$APP" ]] || { echo "no build at $APP; run build first" >&2; exit 1; }
+  if pgrep -xq ghostty; then
+    echo "Quitting running Ghostty ..."
+    osascript -e 'quit app "Ghostty"' || true
+    while pgrep -xq ghostty; do sleep 0.5; done
+  fi
+  rm -rf "$DEST"
+  ditto "$APP" "$DEST"
+
+  # Sign inside-out with hardened runtime, as upstream's release workflow does.
+  # A stable identity keeps the Accessibility grant (global keybinds) across rebuilds.
+  local sp="$DEST/Contents/Frameworks/Sparkle.framework/Versions/B"
+  local sign=(codesign --force --timestamp=none -o runtime -s "$SIGN_IDENTITY")
+  for p in "$sp/XPCServices/Downloader.xpc" "$sp/XPCServices/Installer.xpc" \
+           "$sp/Autoupdate" "$sp/Updater.app" \
+           "$DEST/Contents/Frameworks/Sparkle.framework" \
+           "$DEST/Contents/PlugIns/DockTilePlugin.plugin"; do
+    if [[ -e "$p" ]]; then "${sign[@]}" "$p"; fi
+  done
+  "${sign[@]}" --entitlements macos/Ghostty.entitlements "$DEST"
+  codesign --verify --deep --strict "$DEST"
+  echo "Installed $DEST ($(git rev-parse --short HEAD))"
+}
+
+case "${1:-all}" in
+  update) update ;;
+  build) build ;;
+  install) install ;;
+  all) update; build; install ;;
+  *) sed -n '2,13p' "$0"; exit 1 ;;
+esac
