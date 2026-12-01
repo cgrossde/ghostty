@@ -5,6 +5,9 @@ struct QuickTerminalTabItemView: View {
 
     let isHighlighted: Bool
     let isGlassEnabled: Bool
+    /// In the sidebar (`.left`) rows fill the sidebar width instead of
+    /// enforcing the horizontal bar's minimum tab width.
+    let position: QuickTerminalTabBarPosition
     /// The active Ghostty config, used to format the title (bell prefix etc.)
     /// via `QuickTerminalController.computeTitle` — the same rule the window
     /// title uses for regular terminals.
@@ -79,7 +82,7 @@ struct QuickTerminalTabItemView: View {
         }
         .padding(.horizontal, Constants.horizontalPadding)
         .frame(height: Constants.height)
-        .frame(minWidth: Constants.minWidth, maxWidth: .infinity)
+        .frame(minWidth: position == .top ? Constants.minWidth : nil, maxWidth: .infinity)
         .background(
             Rectangle()
                 .fill(backgroundColor)

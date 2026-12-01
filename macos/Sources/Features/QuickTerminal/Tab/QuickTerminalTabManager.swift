@@ -48,6 +48,7 @@ class QuickTerminalTabManager: ObservableObject {
             if draggedTab == nil {
                 dropTargetIndex = nil
                 draggedTabWidth = nil
+                draggedTabHeight = nil
                 dragIsOverTabBar = false
             }
         }
@@ -58,6 +59,9 @@ class QuickTerminalTabManager: ObservableObject {
 
     /// The width of the tab being dragged (captured at drag start)
     var draggedTabWidth: CGFloat?
+
+    /// The height of the tab being dragged (captured at drag start)
+    var draggedTabHeight: CGFloat?
 
     /// True while the drag cursor is over the tab bar's drop target underlay.
     /// Set by `TabBarDropTarget`; read by `QuickTerminalTabDragDelegate` to
