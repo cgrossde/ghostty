@@ -2,6 +2,12 @@ import Combine
 import SwiftUI
 
 class QuickTerminalTab: ObservableObject, Identifiable {
+    /// A status shown in the sidebar row: `text` on a second line and `color`
+    /// for both that text and the dot after the title.
+    struct SidebarStatus: Equatable {
+        let text: String
+        let color: Color
+    }
 
     /// User-defined title override. When set, this takes precedence over the surface title.
     @Published var titleOverride: String?
@@ -16,6 +22,10 @@ class QuickTerminalTab: ObservableObject, Identifiable {
 
     /// The tab color for visual identification
     @Published var tabColor: TerminalTabColor = .none
+
+    /// A short status line shown under the title in the sidebar (`.left`),
+    /// e.g. from an activity indicator. Nil shows a single-line row.
+    @Published var sidebarStatus: SidebarStatus?
 
     /// The current background color of the focused surface (dynamic if set,
     /// otherwise the configured background color).
