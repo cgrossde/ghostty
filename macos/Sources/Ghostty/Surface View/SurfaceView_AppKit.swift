@@ -1913,7 +1913,15 @@ extension Ghostty {
             let savedTitle = try container.decodeIfPresent(String.self, forKey: .title)
             let isUserSetTitle = try container.decodeIfPresent(Bool.self, forKey: .isUserSetTitle) ?? false
 
+            // Resume Claude Code or omp if quitting the app stopped it here.
+            if let uuid, let command = ScrollbackRestore.resumeCommand(for: uuid) {
+                config.initialInput = command
+            }
+
             self.init(app, baseConfig: config, uuid: uuid)
+
+            // Show the output saved when the app last quit, if any.
+            ScrollbackRestore.restore(into: self)
 
             // Restore the saved title after initialization
             if let title = savedTitle {
