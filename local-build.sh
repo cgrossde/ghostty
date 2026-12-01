@@ -10,7 +10,7 @@
 #   ./local-build.sh update    merge upstream/main and FEATURES; push to fork
 #   ./local-build.sh tabs      review new third-party tab commits (adrum), merge on "y"
 #   ./local-build.sh build     build Ghostty.app (ReleaseFast, native arch)
-#   ./local-build.sh install   sign and install to /Applications (quits running Ghostty)
+#   ./local-build.sh install   sign a staged copy, then quit Ghostty, swap it into /Applications and reopen
 #   ./local-build.sh           all three
 #
 # New feature: branch off `local`, commit, `git push origin <branch>`,
@@ -33,6 +33,8 @@ TAB_BRANCH=next           # PR branch + fixes; use feat/quickterm-with-tab for t
 FEATURES=(              # branches on origin merged into local, in order
   feat/qt-sidebar
   feat/qt-tab-activity
+  feat/scrollback-restore
+  fix/links
 )
 SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"
 APP=macos/build/ReleaseLocal/Ghostty.app
@@ -97,27 +99,64 @@ build() {
 
 install() {
   [[ -d "$APP" ]] || { echo "no build at $APP; run build first" >&2; exit 1; }
-  if pgrep -xq ghostty; then
-    echo "Quitting running Ghostty ..."
-    osascript -e 'quit app "Ghostty"' || true
-    while pgrep -xq ghostty; do sleep 0.5; done
-  fi
-  rm -rf "$DEST"
-  ditto "$APP" "$DEST"
+  # pgrep misses the running app in some environments; match the
+  # installed binary's path with ps instead.
+  ghostty_running() { ps -axo comm= | grep -xF "$DEST/Contents/MacOS/ghostty" >/dev/null; }
+  local stage=macos/build/install-stage/Ghostty.app
+  local log=local-debug/install.log
+  local reopen=
 
-  # Sign inside-out with hardened runtime, as upstream's release workflow does.
-  # A stable identity keeps the Accessibility grant (global keybinds) across rebuilds.
-  local sp="$DEST/Contents/Frameworks/Sparkle.framework/Versions/B"
-  local sign=(codesign --force --timestamp=none -o runtime -s "$SIGN_IDENTITY")
-  for p in "$sp/XPCServices/Downloader.xpc" "$sp/XPCServices/Installer.xpc" \
-           "$sp/Autoupdate" "$sp/Updater.app" \
-           "$DEST/Contents/Frameworks/Sparkle.framework" \
-           "$DEST/Contents/PlugIns/DockTilePlugin.plugin"; do
-    if [[ -e "$p" ]]; then "${sign[@]}" "$p"; fi
-  done
-  "${sign[@]}" --entitlements macos/Ghostty.entitlements "$DEST"
-  codesign --verify --deep --strict "$DEST"
+  if [[ -z "${LOCAL_BUILD_DETACHED:-}" ]]; then
+    # Copy and sign a staged app while Ghostty keeps running.
+    rm -rf "$(dirname "$stage")"
+    mkdir -p "$(dirname "$stage")"
+    ditto "$APP" "$stage"
+
+    # Sign inside-out with hardened runtime, as upstream's release workflow does.
+    # A stable identity keeps the Accessibility grant (global keybinds) across rebuilds.
+    local sp="$stage/Contents/Frameworks/Sparkle.framework/Versions/B"
+    local sign=(codesign --force --timestamp=none -o runtime -s "$SIGN_IDENTITY")
+    for p in "$sp/XPCServices/Downloader.xpc" "$sp/XPCServices/Installer.xpc" \
+             "$sp/Autoupdate" "$sp/Updater.app" \
+             "$stage/Contents/Frameworks/Sparkle.framework" \
+             "$stage/Contents/PlugIns/DockTilePlugin.plugin"; do
+      if [[ -e "$p" ]]; then "${sign[@]}" "$p" 2>/dev/null; fi
+    done
+    "${sign[@]}" --entitlements macos/Ghostty.entitlements "$stage" 2>/dev/null
+    codesign --verify --deep --strict "$stage"
+    echo "Signed $stage"
+
+    if ghostty_running; then
+      # This script usually runs inside Ghostty (often under Claude Code),
+      # and quitting Ghostty takes down everything started from its
+      # terminals. Do the swap in its own session, detached from both.
+      mkdir -p local-debug
+      LOCAL_BUILD_DETACHED=1 nohup python3 -c \
+        'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
+        "$0" install >"$log" 2>&1 </dev/null &
+      echo "Ghostty quits now, gets replaced and reopens (alt+space for the Quick Terminal). Log: $log"
+      exit 0
+    fi
+  else
+    trap '' HUP
+    osascript -e 'quit app "Ghostty"' || true
+    while ghostty_running; do sleep 0.5; done
+    reopen=1
+  fi
+
+  rm -rf "$DEST"
+  mv "$stage" "$DEST"
   echo "Installed $DEST ($(git rev-parse --short HEAD))"
+  if [[ -n "$reopen" ]]; then
+    # `open` hands our environment to the app and so to every shell in it.
+    # We often run under Claude Code, whose markers (CLAUDECODE,
+    # CLAUDE_CODE_*) would make each Claude Code started there a child
+    # session without transcripts. Launch with a minimal environment, as
+    # from the Dock; launchd adds the rest (SSH_AUTH_SOCK, XPC_*, ...).
+    env -i HOME="$HOME" USER="$USER" LOGNAME="${LOGNAME:-$USER}" \
+      SHELL="${SHELL:-/bin/zsh}" TMPDIR="${TMPDIR:-/tmp}" \
+      PATH=/usr/bin:/bin:/usr/sbin:/sbin open "$DEST"
+  fi
 }
 
 case "${1:-all}" in
