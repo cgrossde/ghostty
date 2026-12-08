@@ -1472,8 +1472,8 @@ extension AppDelegate {
             views += quick.tabManager.tabs.flatMap { Array($0.surfaceTree) }
 
         case .pendingRestore(let state):
-            // Restored but never opened this launch: its surfaces already
-            // replayed their saved output, so save them again.
+            // Restored but never opened this launch: list its surfaces so
+            // their untouched saved output is kept, not deleted.
             views += Array(state.surfaceTree)
             views += state.tabs.flatMap { Array($0.surfaceTree) }
 

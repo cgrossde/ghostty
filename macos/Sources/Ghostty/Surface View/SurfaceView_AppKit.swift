@@ -1128,6 +1128,9 @@ extension Ghostty {
             // On any keyDown event we unset our bell state
             bell = false
 
+            // Restored scrollback is saved afresh once the user types here.
+            ScrollbackRestore.noteInput(self)
+
             // We need to translate the mods (maybe) to handle configs such as option-as-alt
             let translationModsGhostty = Ghostty.eventModifierFlags(
                 mods: ghostty_surface_key_translation_mods(
@@ -1667,6 +1670,7 @@ extension Ghostty {
 
         @IBAction func paste(_ sender: Any?) {
             guard let surface = self.surface else { return }
+            ScrollbackRestore.noteInput(self)
             let action = "paste_from_clipboard"
             if !ghostty_surface_binding_action(surface, action, UInt(action.lengthOfBytes(using: .utf8))) {
                 AppDelegate.logger.warning("action failed action=\(action, privacy: .public)")
@@ -1675,6 +1679,7 @@ extension Ghostty {
 
         @IBAction func pasteAsPlainText(_ sender: Any?) {
             guard let surface = self.surface else { return }
+            ScrollbackRestore.noteInput(self)
             let action = "paste_from_clipboard"
             if !ghostty_surface_binding_action(surface, action, UInt(action.lengthOfBytes(using: .utf8))) {
                 AppDelegate.logger.warning("action failed action=\(action, privacy: .public)")
@@ -1683,6 +1688,7 @@ extension Ghostty {
 
         @IBAction func pasteSelection(_ sender: Any?) {
             guard let surface = self.surface else { return }
+            ScrollbackRestore.noteInput(self)
             let action = "paste_from_selection"
             if !ghostty_surface_binding_action(surface, action, UInt(action.lengthOfBytes(using: .utf8))) {
                 AppDelegate.logger.warning("action failed action=\(action, privacy: .public)")
@@ -2343,6 +2349,7 @@ extension Ghostty.SurfaceView {
             DispatchQueue.main.async {
                 // Dropped text is untrusted, so it goes through the same
                 // paste protection as a clipboard paste.
+                ScrollbackRestore.noteInput(self)
                 self.surfaceModel?.pasteText(content)
             }
             return true
