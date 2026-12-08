@@ -11,7 +11,9 @@
 #   ./local-build.sh tabs      review new third-party tab commits (adrum), merge on "y"
 #   ./local-build.sh build     build Ghostty.app (ReleaseFast, native arch)
 #   ./local-build.sh install   sign a staged copy, then quit Ghostty and swap it into /Applications
-#   ./local-build.sh           all three
+#   ./local-build.sh release   sign, notarize and publish the current build as the
+#                              cgrossde/tap/ghostty-fork cask (asks before publishing)
+#   ./local-build.sh           update, build, install
 #
 # New feature: branch off `local`, commit, `git push origin <branch>`,
 # add it to FEATURES. To drop one, remove it from FEATURES and
@@ -39,6 +41,28 @@ FEATURES=(              # branches on origin merged into local, in order
 SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"
 APP=macos/build/ReleaseLocal/Ghostty.app
 DEST=/Applications/Ghostty.app
+BUILT=macos/build/ReleaseLocal/.local-build-commit
+RELEASES_REPO=cgrossde/Releases   # public; holds only the notarized zip
+TAP_REPO=cgrossde/homebrew-tap
+CASK=ghostty-fork
+
+# Sign an app bundle inside-out with hardened runtime, as upstream's release
+# workflow does. A stable identity keeps the Accessibility grant (global
+# keybinds) across rebuilds. Pass --timestamp for notarization; local
+# installs skip the timestamp server.
+sign_app() {
+  local app=$1 ts=$2
+  local sp="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
+  local sign=(codesign --force "$ts" -o runtime -s "$SIGN_IDENTITY")
+  for p in "$sp/XPCServices/Downloader.xpc" "$sp/XPCServices/Installer.xpc" \
+           "$sp/Autoupdate" "$sp/Updater.app" \
+           "$app/Contents/Frameworks/Sparkle.framework" \
+           "$app/Contents/PlugIns/DockTilePlugin.plugin"; do
+    if [[ -e "$p" ]]; then "${sign[@]}" "$p" 2>/dev/null; fi
+  done
+  "${sign[@]}" --entitlements macos/Ghostty.entitlements "$app" 2>/dev/null
+  codesign --verify --deep --strict "$app"
+}
 
 update() {
   [[ "$(git branch --show-current)" == local ]] || { echo "not on branch 'local'" >&2; exit 1; }
@@ -95,6 +119,8 @@ build() {
   local zig; zig=$(zig_bin)
   echo "Building with $("$zig" version) ..."
   "$zig" build -Doptimize=ReleaseFast -Dxcframework-target=native
+  # Remember what was built, so release can refuse a stale or dirty build.
+  { git rev-parse HEAD; git status --porcelain --untracked-files=no | head -1; } > "$BUILT"
 }
 
 install() {
@@ -111,18 +137,7 @@ install() {
     mkdir -p "$(dirname "$stage")"
     ditto "$APP" "$stage"
 
-    # Sign inside-out with hardened runtime, as upstream's release workflow does.
-    # A stable identity keeps the Accessibility grant (global keybinds) across rebuilds.
-    local sp="$stage/Contents/Frameworks/Sparkle.framework/Versions/B"
-    local sign=(codesign --force --timestamp=none -o runtime -s "$SIGN_IDENTITY")
-    for p in "$sp/XPCServices/Downloader.xpc" "$sp/XPCServices/Installer.xpc" \
-             "$sp/Autoupdate" "$sp/Updater.app" \
-             "$stage/Contents/Frameworks/Sparkle.framework" \
-             "$stage/Contents/PlugIns/DockTilePlugin.plugin"; do
-      if [[ -e "$p" ]]; then "${sign[@]}" "$p" 2>/dev/null; fi
-    done
-    "${sign[@]}" --entitlements macos/Ghostty.entitlements "$stage" 2>/dev/null
-    codesign --verify --deep --strict "$stage"
+    sign_app "$stage" --timestamp=none
     echo "Signed $stage"
 
     if ghostty_running; then
@@ -147,11 +162,78 @@ install() {
   echo "Installed $DEST ($(git rev-parse --short HEAD))"
 }
 
+# Notarize the current build and publish it as a Homebrew cask, the way the
+# dotfiles install Ghostty. Credentials come from ~/.config/apple-release.env
+# (DEVELOPER_ID, NOTARY_KEY_ID, NOTARY_KEY_PATH, NOTARY_ISSUER_ID), shared
+# with the other release scripts. Builds from a clean `local` only, so the
+# published commit is on origin.
+release() {
+  [[ "$(git branch --show-current)" == local ]] || { echo "not on branch 'local'" >&2; exit 1; }
+  git diff --quiet && git diff --cached --quiet || { echo "working tree not clean" >&2; exit 1; }
+  [[ -d "$APP" ]] || { echo "no build at $APP; run build first" >&2; exit 1; }
+  local env_file="${APPLE_RELEASE_ENV:-$HOME/.config/apple-release.env}"
+  # shellcheck source=/dev/null
+  [[ -f "$env_file" ]] && source "$env_file"
+  : "${NOTARY_KEY_ID:?not set (see $env_file)}" "${NOTARY_KEY_PATH:?not set}" "${NOTARY_ISSUER_ID:?not set}"
+  [[ -f "$NOTARY_KEY_PATH" ]] || { echo "NOTARY_KEY_PATH does not exist: $NOTARY_KEY_PATH" >&2; exit 1; }
+  local identity="${DEVELOPER_ID:-$SIGN_IDENTITY}"
+
+  # The build must be of a clean HEAD, and HEAD must be on origin.
+  local sha; sha=$(git rev-parse --short HEAD)
+  [[ "$(cat "$BUILT" 2>/dev/null)" == "$(git rev-parse HEAD)" ]] \
+    || { echo "the build is not of a clean HEAD ($sha); run build first" >&2; exit 1; }
+  git fetch --quiet origin local
+  git merge-base --is-ancestor HEAD origin/local || { echo "HEAD is not on origin/local; run update first" >&2; exit 1; }
+
+  # Upstream version plus build time: unique and increasing.
+  local base; base=$(sed -nE 's/^ *\.version = "([0-9.]+).*/\1/p' build.zig.zon)
+  local version="${base}.$(date -u +%Y%m%d.%H%M)"
+  local tag="ghostty-fork-v${version}"
+  local out=macos/build/release
+  local app="$out/Ghostty.app" zip="$out/Ghostty-fork-${version}.zip"
+
+  rm -rf "$out"; mkdir -p "$out"
+  ditto "$APP" "$app"
+  SIGN_IDENTITY="$identity" sign_app "$app" --timestamp
+  echo "Signed $app"
+
+  ditto -c -k --keepParent "$app" "$out/notarize.zip"
+  xcrun notarytool submit "$out/notarize.zip" --wait \
+    --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID"
+  xcrun stapler staple "$app"
+  spctl -a -t exec -vv "$app"
+  ditto -c -k --keepParent "$app" "$zip"
+  local sha256; sha256=$(shasum -a 256 "$zip" | cut -d' ' -f1)
+  echo "Notarized $zip ($version, $sha)"
+
+  read -r -p "Publish $tag to $RELEASES_REPO and update the $CASK cask? [y/N] " a
+  [[ "$a" == y ]] || { echo "not published; the zip stays in $out"; return; }
+
+  gh release create "$tag" --repo "$RELEASES_REPO" --title "Ghostty fork $version" \
+    --notes "Ghostty built from cgrossde/ghostty@$(git rev-parse HEAD) (branch local). Signed and notarized, Apple Silicon.
+
+    brew install --cask cgrossde/tap/$CASK" "$zip"
+
+  local tap; tap=$(mktemp -d)
+  git clone -q --depth 1 "https://github.com/${TAP_REPO}.git" "$tap"
+  mkdir -p "$tap/Casks"
+  sed -e "s/__VERSION__/$version/g" -e "s/__SHA256__/$sha256/g" \
+    -e "s|__URL__|https://github.com/$RELEASES_REPO/releases/download/$tag/Ghostty-fork-$version.zip|" \
+    -e "s/__COMMIT__/$sha/g" \
+    local-cask.rb.tmpl > "$tap/Casks/$CASK.rb"
+  git -C "$tap" add "Casks/$CASK.rb"
+  git -C "$tap" commit -q -m "$CASK $version"
+  git -C "$tap" -c credential.helper= -c credential.helper='!gh auth git-credential' push -q origin HEAD:main
+  rm -rf "$tap"
+  echo "Published $tag; \`brew upgrade --cask $CASK\` installs it"
+}
+
 case "${1:-all}" in
   update) update ;;
   tabs) tabs ;;
   build) build ;;
   install) install ;;
+  release) release ;;
   all) update; build; install ;;
-  *) sed -n '2,14p' "$0"; exit 1 ;;
+  *) sed -n '2,16p' "$0"; exit 1 ;;
 esac

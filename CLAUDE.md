@@ -13,14 +13,18 @@ This checkout is a personal build of Ghostty, installed as /Applications/Ghostty
 - Our feature branches on `origin` (cgrossde/ghostty), merged in the order of `FEATURES` in `local-build.sh`. Each has its own worktree:
   - `feat/qt-sidebar` (../ghostty-qt-sidebar): tab bar as a resizable left sidebar, shown only with 2+ tabs, iTerm-style rows. Config: `quick-terminal-tab-bar-position = top|left`.
   - `feat/qt-tab-activity` (../ghostty-qt-activity), stacked on the sidebar branch: per-tab agent activity. The first two commits are witt-bit's (OSC 7501 program status, reviewed); the last is ours.
+  - `feat/scrollback-restore` (../ghostty-scrollback): restores each split's recent output after a relaunch. On quit, foreground jobs get SIGHUP, then up to two screens of output per split are saved under Application Support (keyed by surface UUID) and replayed below a `── restored ──` divider. A Claude Code or omp resume hint at the end reruns `<tool> --resume <uuid>`. Adds core embedding APIs (`ghostty_surface_has_foreground_job`, `_hangup_foreground_job`, `_dump_recent_output`, `_feed_output`). Follows `window-save-state`.
+  - `fix/links` (../ghostty-mouse): link clicks like iTerm2. Expands `~/`, drops a trailing `:line[:col]`, opens a bare word under the cursor when it names an existing path, and with cmd held detects and opens links even while a program (Claude Code, omp) captures the mouse.
 
 Feature work goes on a feature branch in its worktree: commit, `git push origin <branch>`, then `./local-build.sh update` on `local` to merge it. A new feature gets a new branch off `local`, pushed and added to `FEATURES`. Keep each branch a few commits that each do one thing; the user prefers squashing fix-ups before they land.
 
-Both feature branches still contain an old commit of `local-build.sh` and a merge of `upstream/main`. Before offering either upstream or to adrum, rebase its feature commits onto `adrum/next`.
+Every feature branch still contains history from `local` (old commits of `local-build.sh` or this file, and merges of `upstream/main`); `feat/scrollback-restore` and `fix/links` branch from `local` after the activity merge. Before offering a branch upstream or to adrum, rebase only its feature commits: onto `adrum/next` when they touch the Quick Terminal tabs, otherwise onto `upstream/main`.
 
 ## Build and install
 
-`./local-build.sh [update|tabs|build|install]`; no argument runs update, build, install. The script header documents each step. It picks the Homebrew Zig matching `build.zig.zon` and fetches the Metal toolchain when missing.
+`./local-build.sh [update|tabs|build|install|release]`; no argument runs update, build, install. The script header documents each step. It picks the Homebrew Zig matching `build.zig.zon` and fetches the Metal toolchain when missing.
+
+`release` notarizes the current build of a clean, pushed `local` and, after asking, publishes it: the zip goes to a release in the public `cgrossde/Releases` repo and `local-cask.rb.tmpl` becomes `Casks/ghostty-fork.rb` in `cgrossde/homebrew-tap`. The dotfiles (`~/.dotfiles`) install Ghostty from that cask. Credentials come from `~/.config/apple-release.env`, shared with the other release scripts.
 
 Installing quits the running Ghostty, often the terminal the user is working in. Ask before running `install`. Signing uses the "Developer ID Application" identity so the Accessibility grant for the global `alt+space` keybind survives rebuilds. Sparkle auto-update is off (`SUEnableAutomaticChecks` in `macos/Ghostty-Info.plist`) so it never replaces this build.
 
