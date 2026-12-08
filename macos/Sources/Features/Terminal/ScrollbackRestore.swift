@@ -6,9 +6,9 @@ import OSLog
 /// the split is restored on the next launch, so a restored terminal shows
 /// where it left off. Before saving, jobs still running in a split get
 /// SIGHUP so they can print their exit output, such as Claude Code's
-/// "claude --resume <id>" hint. The shell itself is left alone. When the
-/// saved output ends with such a hint from Claude Code or omp, the restored
-/// split runs it.
+/// "claude --resume <id>" hint. The shell itself is left alone. When a
+/// signaled Claude Code or omp printed such a hint, the restored split shows
+/// a Resume button (`ScrollbackResumePill`) that runs it.
 ///
 /// Files are keyed by the surface UUID, which window restoration keeps:
 /// `<uuid>.vt` holds the output, `<uuid>.json` its metadata (see
@@ -21,6 +21,9 @@ import OSLog
 /// exactly as it was restored, so relaunching repeatedly gives the same
 /// output with a single divider. A touched one saves a fresh dump with the
 /// earlier dividers removed. See `ScrollbackSnapshot.toSave`.
+///
+/// The resume offer goes away when the user clicks Resume or ×, or submits
+/// input in the split (Return, Enter, paste or drop).
 @MainActor
 enum ScrollbackRestore {
     private static let logger = Logger(
@@ -56,10 +59,30 @@ enum ScrollbackRestore {
     // MARK: Input
 
     /// Record that the user sent input to `view`. Call for every key press,
-    /// paste and drop; it only matters for restored surfaces.
-    static func noteInput(_ view: Ghostty.SurfaceView) {
+    /// paste and drop; it only matters for restored surfaces. `submitted`
+    /// input (Return, Enter, paste or drop) also drops the resume offer.
+    static func noteInput(_ view: Ghostty.SurfaceView, submitted: Bool) {
         guard restored[view.id] != nil else { return }
         touched.insert(view.id)
+        if submitted { dropOffer(view) }
+    }
+
+    /// Run the offered resume command in `view`'s shell and hide the offer.
+    static func resume(_ view: Ghostty.SurfaceView) {
+        guard let offer = view.resumeOffer, let surfaceModel = view.surfaceModel else { return }
+        noteInput(view, submitted: true)
+        // Written to the pty as typed, followed by Return.
+        _ = surfaceModel.perform(action: "text:\(offer.command)\\r")
+        view.window?.makeFirstResponder(view)
+    }
+
+    /// Hide the resume offer in `view` and forget it, also on disk.
+    static func dropOffer(_ view: Ghostty.SurfaceView) {
+        view.resumeOffer = nil
+        guard var saved = restored[view.id], saved.metadata.resume != nil else { return }
+        saved.metadata.resume = nil
+        restored[view.id] = saved
+        write(ScrollbackSnapshot.encode(saved.metadata), to: file(for: view.id, "json"))
     }
 
     // MARK: Saving
@@ -72,6 +95,7 @@ enum ScrollbackRestore {
             guard let surface = view.surface else { return false }
             return ghostty_surface_hangup_foreground_job(surface)
         }
+        let signaledIDs = Set(signaled.map(\.id))
 
         if !signaled.isEmpty {
             let deadline = ContinuousClock.now + jobExitTimeout
@@ -105,6 +129,7 @@ enum ScrollbackRestore {
             let saved = ScrollbackSnapshot.toSave(
                 restored: restored[view.id],
                 interacted: touched.contains(view.id),
+                signaled: signaledIDs.contains(view.id),
                 now: now
             ) {
                 let output = ghostty_surface_dump_recent_output(surface)
@@ -116,24 +141,6 @@ enum ScrollbackRestore {
         }
 
         prune(directory, keeping: Set(views.map(\.id)))
-    }
-
-    /// Agents whose exit hint "<tool> --resume <uuid>" the restored split runs.
-    private static let resumableTools = ["claude", "omp"]
-
-    /// The resume command when the last non-empty line of `data` is exactly
-    /// an agent's exit hint, i.e. the agent exited and printed nothing after.
-    /// Anything else, including a hint followed by more output, is ignored.
-    private static func resumeCommand(in data: Data) -> String? {
-        guard let line = ScrollbackSnapshot.plainText(data)
-            .split(whereSeparator: \.isNewline)
-            .map({ $0.trimmingCharacters(in: .whitespaces) })
-            .last(where: { !$0.isEmpty }) else { return nil }
-        let parts = line.split(separator: " ").map(String.init)
-        // Only a known tool and a real UUID reach the shell.
-        guard parts.count == 3, resumableTools.contains(parts[0]),
-              parts[1] == "--resume", UUID(uuidString: parts[2]) != nil else { return nil }
-        return "\(parts[0]) --resume \(parts[2])\n"
     }
 
     /// Write `data` privately to `url`, or remove the file when nil/empty.
@@ -151,14 +158,6 @@ enum ScrollbackRestore {
     }
 
     // MARK: Restoring
-
-    /// The command a restored surface should run on start: the resume hint
-    /// that ends its saved output, if any. Call before creating the surface.
-    static func resumeCommand(for id: UUID) -> String? {
-        guard let url = file(for: id, "vt"),
-              let data = try? Data(contentsOf: url) else { return nil }
-        return resumeCommand(in: data)
-    }
 
     /// Replay saved output into a freshly restored surface, above a divider
     /// showing when it was saved. The files stay until the next save.
@@ -178,10 +177,7 @@ enum ScrollbackRestore {
             restored[view.id] = .init(output: output, metadata: metadata)
         }
 
-        // Running the resume hint is input of its own: the output changes.
-        if resumeCommand(in: output) != nil {
-            touched.insert(view.id)
-        }
+        view.resumeOffer = metadata?.resume
 
         // Reset colours, styles and links the output may have left set. The
         // divider goes on a line of its own, without an empty line above it.

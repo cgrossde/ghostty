@@ -8,6 +8,46 @@ enum ScrollbackSnapshot {
     struct Metadata: Codable, Equatable {
         /// When the output was dumped. Untouched relaunches keep it.
         var savedAt: Date
+
+        /// The agent session the restored split offers to resume, if any.
+        var resume: ResumeOffer?
+    }
+
+    /// An agent session that quitting the app stopped in a split. Only an
+    /// allow-listed tool and a UUID are kept, also when decoding, and the
+    /// command is rebuilt from them, so nothing else reaches the shell.
+    struct ResumeOffer: Codable, Equatable {
+        let tool: String
+        let session: String
+
+        /// Agents whose "<tool> --resume <uuid>" exit hint is offered.
+        static let tools = ["claude", "omp"]
+
+        init?(tool: String, session: String) {
+            guard Self.tools.contains(tool),
+                  session.count == 36,
+                  session.allSatisfy({ $0 == "-" || $0.isHexDigit }),
+                  UUID(uuidString: session) != nil else { return nil }
+            self.tool = tool
+            self.session = session
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            let tool = try container.decode(String.self, forKey: .tool)
+            let session = try container.decode(String.self, forKey: .session)
+            guard let offer = Self(tool: tool, session: session) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .session, in: container, debugDescription: "not a resumable session")
+            }
+            self = offer
+        }
+
+        /// The command that resumes the session, without a newline.
+        var command: String { "\(tool) --resume \(session)" }
+
+        /// The agent's name as shown to the user.
+        var displayName: String { tool == "claude" ? "Claude" : tool }
     }
 
     /// A split's saved output and its metadata.
@@ -21,21 +61,39 @@ enum ScrollbackSnapshot {
     /// What to save for a split when the app quits, or nil to save nothing.
     ///
     /// A split restored this launch that got no user input since is saved
-    /// exactly as it was restored, so relaunching without touching it is
-    /// lossless and adds no new divider or prompt. Otherwise `dump` (the
-    /// split's recent output) is saved with the dividers of earlier
-    /// restores removed; the replayed history stays, and since the dump is
-    /// capped at two screens it cannot grow without bound.
+    /// exactly as it was restored (its resume offer included, unless the
+    /// user dismissed it), so relaunching without touching it is lossless
+    /// and adds no new divider or prompt. Otherwise `dump` (the split's
+    /// recent output) is saved with the dividers of earlier restores
+    /// removed; the replayed history stays, and since the dump is capped at
+    /// two screens it cannot grow without bound. A resume offer is saved
+    /// only when quitting `signaled` the split's job and the output then
+    /// ends with the job's resume hint.
     static func toSave(
         restored: Saved?,
         interacted: Bool,
+        signaled: Bool,
         now: Date,
         dump: () -> Data
     ) -> Saved? {
         if let restored, !interacted { return restored }
         let output = stripDividers(dump())
         guard !isBlank(output) else { return nil }
-        return Saved(output: output, metadata: Metadata(savedAt: now))
+        let resume = signaled ? resumeOffer(in: output) : nil
+        return Saved(output: output, metadata: Metadata(savedAt: now, resume: resume))
+    }
+
+    /// The session to offer when the last non-empty line of `data` is
+    /// exactly an agent's exit hint "<tool> --resume <uuid>", i.e. the agent
+    /// exited and printed nothing after. Anything else is ignored.
+    static func resumeOffer(in data: Data) -> ResumeOffer? {
+        guard let line = plainText(data)
+            .split(whereSeparator: \.isNewline)
+            .map({ $0.trimmingCharacters(in: .whitespaces) })
+            .last(where: { !$0.isEmpty }) else { return nil }
+        let parts = line.split(separator: " ").map(String.init)
+        guard parts.count == 3, parts[1] == "--resume" else { return nil }
+        return ResumeOffer(tool: parts[0], session: parts[2])
     }
 
     static func encode(_ metadata: Metadata) -> Data? {

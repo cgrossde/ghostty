@@ -85,7 +85,7 @@ struct ScrollbackSnapshotTests {
 
     @Test func untouchedSplitIsSavedAsRestored() {
         var dumped = false
-        let saved = ScrollbackSnapshot.toSave(restored: Self.restored(), interacted: false, now: Date()) {
+        let saved = ScrollbackSnapshot.toSave(restored: Self.restored(), interacted: false, signaled: false, now: Date()) {
             dumped = true
             return Data()
         }
@@ -96,7 +96,7 @@ struct ScrollbackSnapshotTests {
     @Test func untouchedRelaunchesAreStable() {
         var saved: ScrollbackSnapshot.Saved? = Self.restored()
         for _ in 0..<3 {
-            saved = ScrollbackSnapshot.toSave(restored: saved, interacted: false, now: Date()) {
+            saved = ScrollbackSnapshot.toSave(restored: saved, interacted: false, signaled: false, now: Date()) {
                 Self.data("history\r\n── restored 14:02 ──\r\n$ ")
             }
         }
@@ -105,21 +105,109 @@ struct ScrollbackSnapshotTests {
 
     @Test func touchedSplitKeepsHistoryWithoutDivider() {
         let now = Self.saveTime.addingTimeInterval(60)
-        let saved = ScrollbackSnapshot.toSave(restored: Self.restored(), interacted: true, now: now) {
+        let saved = ScrollbackSnapshot.toSave(restored: Self.restored(), interacted: true, signaled: false, now: now) {
             Self.data("history\r\n── restored 14:02 ──\r\n$ ls\r\nfile\r\n$ ")
         }
         #expect(saved == .init(output: Self.data("history\r\n$ ls\r\nfile\r\n$ "), metadata: .init(savedAt: now)))
     }
 
     @Test func newSplitSavesItsDump() {
-        let saved = ScrollbackSnapshot.toSave(restored: nil, interacted: false, now: Self.saveTime) {
+        let saved = ScrollbackSnapshot.toSave(restored: nil, interacted: false, signaled: false, now: Self.saveTime) {
             Self.data("$ ")
         }
         #expect(saved?.output == Self.data("$ "))
     }
 
+    // MARK: Resume offer
+
+    private static let session = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+    @Test func signaledAgentWithHintIsOffered() throws {
+        let saved = ScrollbackSnapshot.toSave(restored: nil, interacted: false, signaled: true, now: Self.saveTime) {
+            Self.data("> hi\r\n\r\n\(Self.esc)[2mclaude --resume \(Self.session)\(Self.esc)[0m\r\n")
+        }
+        let offer = try #require(saved?.metadata.resume)
+        #expect(offer.tool == "claude")
+        #expect(offer.command == "claude --resume \(Self.session)")
+        #expect(offer.displayName == "Claude")
+    }
+
+    @Test func hintWithoutSignalIsNotOffered() {
+        // e.g. the user /exit-ed Claude and left the split idle, or ran it over ssh.
+        let saved = ScrollbackSnapshot.toSave(restored: nil, interacted: false, signaled: false, now: Self.saveTime) {
+            Self.data("claude --resume \(Self.session)\r\n")
+        }
+        #expect(saved != nil)
+        #expect(saved?.metadata.resume == nil)
+    }
+
+    @Test func offerIsCarriedOverWhenUntouched() {
+        var restored = Self.restored()
+        restored.metadata.resume = .init(tool: "omp", session: Self.session)
+        let saved = ScrollbackSnapshot.toSave(restored: restored, interacted: false, signaled: false, now: Date()) {
+            Data()
+        }
+        #expect(saved?.metadata.resume?.tool == "omp")
+    }
+
+    @Test func offerIsDroppedOnceTouched() {
+        var restored = Self.restored()
+        restored.metadata.resume = .init(tool: "claude", session: Self.session)
+        let saved = ScrollbackSnapshot.toSave(restored: restored, interacted: true, signaled: false, now: Date()) {
+            Self.data("history\r\n$ ls\r\n")
+        }
+        #expect(saved?.metadata.resume == nil)
+    }
+
+    @Test(arguments: [
+        "claude --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+        "omp --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+    ])
+    func parsesHints(line: String) {
+        #expect(ScrollbackSnapshot.resumeOffer(in: Self.data("out\n\(line)\n\n"))?.command == line)
+    }
+
+    @Test(arguments: [
+        "rm --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+        "claude --resume not-a-uuid",
+        "claude --resume 0f8fad5b-d9cb-469f-a165-70867728950e; rm -rf ~",
+        "claude --continue 0f8fad5b-d9cb-469f-a165-70867728950e",
+        "claude --resume {0f8fad5b-d9cb-469f-a165-70867728950e}",
+    ])
+    func rejectsOtherLines(line: String) {
+        #expect(ScrollbackSnapshot.resumeOffer(in: Self.data(line)) == nil)
+    }
+
+    @Test func hintFollowedByOutputIsIgnored() {
+        let text = "claude --resume \(Self.session)\n$ echo hi\nhi\n"
+        #expect(ScrollbackSnapshot.resumeOffer(in: Self.data(text)) == nil)
+    }
+
+    @Test func metadataWithOfferRoundTrips() throws {
+        let metadata = ScrollbackSnapshot.Metadata(
+            savedAt: Self.saveTime,
+            resume: .init(tool: "claude", session: Self.session)
+        )
+        let encoded = try #require(ScrollbackSnapshot.encode(metadata))
+        #expect(ScrollbackSnapshot.decode(encoded) == metadata)
+        #expect(String(decoding: encoded, as: UTF8.self) ==
+            #"{"resume":{"session":"\#(Self.session)","tool":"claude"},"savedAt":"2026-12-08T14:02:00Z"}"#)
+    }
+
+    @Test func decodingRejectsUnsafeOffers() {
+        let json = #"{"resume":{"session":"x; rm -rf ~","tool":"claude"},"savedAt":"2026-12-08T14:02:00Z"}"#
+        #expect(ScrollbackSnapshot.decode(Self.data(json)) == nil)
+        let tool = #"{"resume":{"session":"0f8fad5b-d9cb-469f-a165-70867728950e","tool":"sh"},"savedAt":"2026-12-08T14:02:00Z"}"#
+        #expect(ScrollbackSnapshot.decode(Self.data(tool)) == nil)
+    }
+
+    @Test func metadataWithoutOfferDecodes() {
+        let json = #"{"savedAt":"2026-12-08T14:02:00Z"}"#
+        #expect(ScrollbackSnapshot.decode(Self.data(json)) == .init(savedAt: Self.saveTime))
+    }
+
     @Test func blankOutputSavesNothing() {
-        let saved = ScrollbackSnapshot.toSave(restored: nil, interacted: false, now: Self.saveTime) {
+        let saved = ScrollbackSnapshot.toSave(restored: nil, interacted: false, signaled: false, now: Self.saveTime) {
             Self.data("\(Self.esc)[0m\r\n── restored ──\r\n  \r\n")
         }
         #expect(saved == nil)
