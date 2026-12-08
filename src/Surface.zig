@@ -6845,9 +6845,6 @@ pub fn dumpRecentOutput(self: *Surface, alloc: Allocator) !?[:0]u8 {
         .emit = .vt,
         .unwrap = true,
         .trim = true,
-        .background = t.colors.background.get(),
-        .foreground = t.colors.foreground.get(),
-        .palette = &t.colors.palette.current,
     });
     formatter.content = .{ .selection = terminal.Selection.init(top, bottom, false) };
     try formatter.format(&aw.writer);

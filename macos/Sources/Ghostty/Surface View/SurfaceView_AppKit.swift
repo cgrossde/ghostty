@@ -109,6 +109,10 @@ extension Ghostty {
         /// True when the bell is active. This is set inactive on focus or event.
         @Published private(set) var bell: Bool = false
 
+        /// The agent session this restored surface offers to resume. Owned
+        /// by `ScrollbackRestore`, shown by `ScrollbackResumePill`.
+        @Published var resumeOffer: ScrollbackSnapshot.ResumeOffer?
+
         /// A clipboard confirmation waiting to be handled by its controller.
         @Published var pendingClipboardConfirmation: ClipboardConfirmationRequest? {
             didSet {
@@ -1128,6 +1132,11 @@ extension Ghostty {
             // On any keyDown event we unset our bell state
             bell = false
 
+            // Restored scrollback is saved afresh once the user types here,
+            // and submitting a line hides the offer to resume an agent.
+            let key = Ghostty.Input.Key(keyCode: event.keyCode)
+            ScrollbackRestore.noteInput(self, submitted: key == .enter || key == .numpadEnter)
+
             // We need to translate the mods (maybe) to handle configs such as option-as-alt
             let translationModsGhostty = Ghostty.eventModifierFlags(
                 mods: ghostty_surface_key_translation_mods(
@@ -1667,6 +1676,7 @@ extension Ghostty {
 
         @IBAction func paste(_ sender: Any?) {
             guard let surface = self.surface else { return }
+            ScrollbackRestore.noteInput(self, submitted: true)
             let action = "paste_from_clipboard"
             if !ghostty_surface_binding_action(surface, action, UInt(action.lengthOfBytes(using: .utf8))) {
                 AppDelegate.logger.warning("action failed action=\(action, privacy: .public)")
@@ -1675,6 +1685,7 @@ extension Ghostty {
 
         @IBAction func pasteAsPlainText(_ sender: Any?) {
             guard let surface = self.surface else { return }
+            ScrollbackRestore.noteInput(self, submitted: true)
             let action = "paste_from_clipboard"
             if !ghostty_surface_binding_action(surface, action, UInt(action.lengthOfBytes(using: .utf8))) {
                 AppDelegate.logger.warning("action failed action=\(action, privacy: .public)")
@@ -1683,6 +1694,7 @@ extension Ghostty {
 
         @IBAction func pasteSelection(_ sender: Any?) {
             guard let surface = self.surface else { return }
+            ScrollbackRestore.noteInput(self, submitted: true)
             let action = "paste_from_selection"
             if !ghostty_surface_binding_action(surface, action, UInt(action.lengthOfBytes(using: .utf8))) {
                 AppDelegate.logger.warning("action failed action=\(action, privacy: .public)")
@@ -1912,11 +1924,6 @@ extension Ghostty {
             config.workingDirectory = try container.decode(String?.self, forKey: .pwd)
             let savedTitle = try container.decodeIfPresent(String.self, forKey: .title)
             let isUserSetTitle = try container.decodeIfPresent(Bool.self, forKey: .isUserSetTitle) ?? false
-
-            // Resume Claude Code or omp if quitting the app stopped it here.
-            if let uuid, let command = ScrollbackRestore.resumeCommand(for: uuid) {
-                config.initialInput = command
-            }
 
             self.init(app, baseConfig: config, uuid: uuid)
 
@@ -2343,6 +2350,7 @@ extension Ghostty.SurfaceView {
             DispatchQueue.main.async {
                 // Dropped text is untrusted, so it goes through the same
                 // paste protection as a clipboard paste.
+                ScrollbackRestore.noteInput(self, submitted: true)
                 self.surfaceModel?.pasteText(content)
             }
             return true

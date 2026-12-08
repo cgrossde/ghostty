@@ -2152,8 +2152,6 @@ pub const CAPI = struct {
         return surface.core_surface.getProcessInfo(.foreground_pid) orelse 0;
     }
 
-    /// Returns the PTY name for the surface. The returned string must be
-    /// freed by the caller via ghostty_string_free.
     /// True if a job other than the shell is in the surface's foreground.
     export fn ghostty_surface_has_foreground_job(surface: *Surface) bool {
         return surface.core_surface.io.hasForegroundJob();
@@ -2182,6 +2180,8 @@ pub const CAPI = struct {
         surface.core_surface.feedOutput(ptr[0..len]);
     }
 
+    /// Returns the PTY name for the surface. The returned string must be
+    /// freed by the caller via ghostty_string_free.
     export fn ghostty_surface_tty_name(surface: *Surface) String {
         const tty_name = surface.core_surface.getProcessInfo(.tty_name) orelse return .empty;
         const copy = surface.app.core_app.alloc.dupeSentinel(u8, tty_name, 0) catch |err| {

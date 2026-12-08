@@ -90,6 +90,16 @@ extension Ghostty {
                     }
                 }
 
+                // Offer to resume the agent session quitting the app stopped here
+                if let offer = surfaceView.resumeOffer {
+                    ScrollbackResumePill(
+                        offer: offer,
+                        onResume: { ScrollbackRestore.resume(surfaceView) },
+                        onDismiss: { ScrollbackRestore.dropOffer(surfaceView) }
+                    )
+                    .padding(.top, surfaceView.readonly ? 32 : 0)
+                }
+
                 // Show key state indicator for active key tables and/or pending key sequences
                 KeyStateIndicator(
                     keyTables: surfaceView.keyTables,
@@ -1021,6 +1031,77 @@ extension Ghostty {
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
                         .strokeBorder(Color.orange.opacity(0.6), lineWidth: 1.5)
+                )
+        }
+    }
+
+    // MARK: Scrollback Resume Pill
+
+    /// Offers to resume the agent session (Claude Code, omp) that quitting
+    /// the app stopped in this restored surface. Styled like the read-only
+    /// badge and placed in the same top-right corner. It uses tap gestures,
+    /// not buttons, so it never takes keyboard focus from the terminal.
+    struct ScrollbackResumePill: View {
+        let offer: ScrollbackSnapshot.ResumeOffer
+        let onResume: () -> Void
+        let onDismiss: () -> Void
+
+        var body: some View {
+            VStack {
+                HStack {
+                    Spacer()
+
+                    HStack(spacing: 0) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 12))
+                            Text("Resume \(offer.displayName) session")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .padding(.leading, 8)
+                        .padding(.trailing, 6)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: onResume)
+                        .backport.pointerStyle(.link)
+                        .help("Run \(offer.command)")
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Resume \(offer.displayName) session")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { onResume() }
+
+                        Divider()
+                            .frame(height: 14)
+
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                            .onTapGesture(perform: onDismiss)
+                            .backport.pointerStyle(.link)
+                            .help("Dismiss")
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Dismiss resume offer")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { onDismiss() }
+                    }
+                    .fixedSize()
+                    .background(pillBackground)
+                    .foregroundStyle(Color.accentColor)
+                }
+                .padding(8)
+
+                Spacer()
+            }
+        }
+
+        private var pillBackground: some View {
+            RoundedRectangle(cornerRadius: 6)
+                .fill(.regularMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5)
                 )
         }
     }

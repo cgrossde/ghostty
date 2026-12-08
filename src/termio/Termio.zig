@@ -859,12 +859,24 @@ pub fn getProcessInfo(self: *Termio, comptime info: ProcessInfo) ?ProcessInfo.Ty
     return self.backend.getProcessInfo(info);
 }
 
-/// See `Backend.hasForegroundJob`.
+/// True if a job other than the shell is in the foreground. With shell
+/// integration, a cursor at the prompt means the shell is in control, so
+/// there is no job whatever the process tree says. Called from the app
+/// thread. See `Backend.hasForegroundJob`.
 pub fn hasForegroundJob(self: *Termio) bool {
+    if (self.atPrompt()) return false;
     return self.backend.hasForegroundJob();
 }
 
-/// See `Backend.hangupForegroundJob`.
+/// Send SIGHUP to the foreground job unless the shell is at its prompt.
+/// Called from the app thread. See `Backend.hangupForegroundJob`.
 pub fn hangupForegroundJob(self: *Termio) bool {
+    if (self.atPrompt()) return false;
     return self.backend.hangupForegroundJob();
+}
+
+fn atPrompt(self: *Termio) bool {
+    self.renderer_state.mutex.lockUncancelable(global.io());
+    defer self.renderer_state.mutex.unlock(global.io());
+    return self.terminal.cursorIsAtPrompt();
 }
