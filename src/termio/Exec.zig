@@ -596,6 +596,11 @@ const Subprocess = struct {
     pty: ?Pty = null,
     process: ?Process = null,
 
+    /// The pid of the running fork/exec child, or 0 when there is none.
+    /// `process` is owned by the termio thread; this mirror lets other
+    /// threads (see `foregroundJob`) read the pid without racing it.
+    running_pid: std.atomic.Value(c.pid_t) = .init(0),
+
     rt_pre_exec_info: Command.RtPreExecInfo,
     rt_post_fork_info: Command.RtPostForkInfo,
 
@@ -1081,6 +1086,7 @@ const Subprocess = struct {
         log.info("started subcommand path={s} pid={?}", .{ self.args[0], cmd.pid });
 
         self.process = .{ .fork_exec = cmd };
+        if (cmd.pid) |pid| self.running_pid.store(pid, .release);
         return switch (builtin.target.os.tag) {
             .windows => .{
                 .read = pty.out_pipe,
@@ -1105,6 +1111,7 @@ const Subprocess = struct {
     /// Called to notify that we exited externally so we can unset our
     /// running state.
     pub fn externalExit(self: *Subprocess) void {
+        self.running_pid.store(0, .release);
         self.process = null;
     }
 
@@ -1113,6 +1120,7 @@ const Subprocess = struct {
     /// for it to terminate, so it will not block.
     /// This does not close the pty.
     pub fn stop(self: *Subprocess) void {
+        self.running_pid.store(0, .release);
         switch (self.process orelse return) {
             .fork_exec => |*cmd| {
                 // Note: this will also wait for the command to exit, so
@@ -1265,18 +1273,59 @@ const Subprocess = struct {
         return pty.getProcessInfo(info);
     }
 
-    /// The foreground process group of the pty when it is not the shell
-    /// itself, i.e. a job such as an editor or agent is running in the
-    /// foreground. Null when the shell is in the foreground or unknown.
+    /// The foreground process group of the pty when it is a job started
+    /// by the shell (an editor, agent, ...) rather than the shell itself.
+    /// Null when the shell is in the foreground or when unsure: callers
+    /// signal this group, so a false positive would kill the shell.
+    ///
+    /// Safe to call from any thread: it reads only `running_pid`, the
+    /// immutable `args` and the pty fd (which lives until deinit).
+    /// Callers should additionally rule out a shell-integration prompt
+    /// (see `Termio.hasForegroundJob`).
     pub fn foregroundJob(self: *Subprocess) ?c.pid_t {
         if (comptime builtin.target.os.tag == .windows) return null;
-        const process = self.process orelse return null;
-        const shell: c.pid_t = switch (process) {
-            .fork_exec => |cmd| cmd.pid orelse return null,
-            .flatpak => return null,
-        };
+        const child = self.running_pid.load(.acquire);
+        if (child <= 0) return null;
         const fg: c.pid_t = @intCast(self.getProcessInfo(.foreground_pid) orelse return null);
-        return if (fg == shell) null else fg;
+        if (fg <= 0) return null;
+        return if (foregroundIsJob(fg, child, self.loginWrapped())) fg else null;
+    }
+
+    /// True if we spawned the shell through login(1) (see `execCommand`),
+    /// so the shell is our child's child rather than our child.
+    fn loginWrapped(self: *const Subprocess) bool {
+        if (comptime !builtin.target.os.tag.isDarwin()) return false;
+        if (self.args.len == 0) return false;
+        return std.mem.eql(u8, self.args[0], "/usr/bin/login");
+    }
+
+    /// Whether the foreground process group `fg` is a job rather than the
+    /// shell. `child` is the process we spawned. With `login_wrapped`,
+    /// login(1) forks the shell, which puts itself in its own group; that
+    /// group's leader is a direct child of `child`, while the shell's jobs
+    /// are its grandchildren.
+    fn foregroundIsJob(fg: c.pid_t, child: c.pid_t, login_wrapped: bool) bool {
+        if (fg == child) return false;
+        if (!login_wrapped) return true;
+        // If the leader is gone or the lookup fails, we can't tell.
+        const is_shell = isChildProcess(child, fg) orelse return false;
+        return !is_shell;
+    }
+
+    extern "c" fn proc_listchildpids(ppid: c.pid_t, buffer: ?*anyopaque, buffersize: c_int) c_int;
+
+    /// Whether `pid` is a direct child of `parent`. Null if unknown.
+    fn isChildProcess(parent: c.pid_t, pid: c.pid_t) ?bool {
+        if (comptime !builtin.target.os.tag.isDarwin()) return null;
+        // Zeroed so the scan is correct whether the call returns a count
+        // or a byte size (it has done both across macOS versions).
+        var pids: [64]c.pid_t = @splat(0);
+        const rc = proc_listchildpids(parent, &pids, @sizeOf(@TypeOf(pids)));
+        if (rc < 0) return null;
+        if (std.mem.indexOfScalar(c.pid_t, &pids, pid) != null) return true;
+        // A full buffer may have cut the list short.
+        if (pids[pids.len - 1] != 0) return null;
+        return false;
     }
 
     /// Send SIGHUP to the foreground job (see `foregroundJob`), leaving
@@ -2099,6 +2148,40 @@ pub fn hasForegroundJob(self: *Exec) bool {
 /// See `Subprocess.hangupForegroundJob`.
 pub fn hangupForegroundJob(self: *Exec) bool {
     return self.subprocess.hangupForegroundJob();
+}
+
+test "Subprocess.foregroundIsJob" {
+    const testing = std.testing;
+    const S = Subprocess;
+
+    // Without a wrapper, anything but our child is a job.
+    try testing.expect(!S.foregroundIsJob(100, 100, false));
+    try testing.expect(S.foregroundIsJob(200, 100, false));
+
+    // login(1) itself in the foreground is never a job.
+    try testing.expect(!S.foregroundIsJob(100, 100, true));
+
+    if (comptime !builtin.target.os.tag.isDarwin()) return;
+    const c = S.c;
+    const me = c.getpid();
+
+    // A direct child of the wrapper is the shell; a grandchild is a job.
+    const kid = c.fork();
+    try testing.expect(kid >= 0);
+    if (kid == 0) {
+        _ = c.pause();
+        c._exit(0);
+    }
+    defer {
+        _ = c.kill(kid, c.SIGKILL);
+        var status: c_int = 0;
+        _ = std.c.waitpid(kid, &status, 0);
+    }
+    try testing.expectEqual(true, S.isChildProcess(me, kid).?);
+    try testing.expect(!S.foregroundIsJob(kid, me, true));
+    // A process that is not the wrapper's child is a job.
+    try testing.expectEqual(false, S.isChildProcess(kid, me).?);
+    try testing.expect(S.foregroundIsJob(me, kid, true));
 }
 
 test "execCommand darwin: shell command" {
