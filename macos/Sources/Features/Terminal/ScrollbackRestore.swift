@@ -168,7 +168,7 @@ enum ScrollbackRestore {
         replayed[view.id] = saved
 
         var data = saved
-        data.append(contentsOf: Array("\u{1b}[0m\r\n\u{1b}[2m\(divider)\u{1b}[0m\r\n".utf8))
+        data.append(contentsOf: Array("\u{1b}[0m\u{1b}]110\u{1b}\\\u{1b}]111\u{1b}\\\u{1b}]104\u{1b}\\\u{1b}]8;;\u{1b}\\\r\n\u{1b}[2m\(divider)\u{1b}[0m\r\n".utf8))
         data.withUnsafeBytes { buffer in
             guard let base = buffer.baseAddress?.assumingMemoryBound(to: CChar.self) else { return }
             ghostty_surface_feed_output(surface, base, UInt(buffer.count))

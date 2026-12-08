@@ -4327,6 +4327,36 @@ test "Page VT with background and foreground colors" {
     );
 }
 
+test "Page VT without colors emits no OSC 4/10/11" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+    const io = testing.io;
+
+    var builder: std.Io.Writer.Allocating = .init(alloc);
+    defer builder.deinit();
+
+    var t = try Terminal.init(io, alloc, .{
+        .cols = 80,
+        .rows = 24,
+    });
+    defer t.deinit(alloc);
+
+    var s = t.vtStream();
+    defer s.deinit();
+
+    s.nextSlice("\x1b[31mhello");
+
+    const pages = &t.screens.active.pages;
+    const page = pages.pages.last.?.page();
+
+    var formatter: PageFormatter = .init(page, .{ .emit = .vt });
+    try formatter.format(&builder.writer);
+    const output = builder.writer.buffered();
+
+    try testing.expect(std.mem.indexOf(u8, output, "\x1b]") == null);
+    try testing.expect(std.mem.indexOf(u8, output, "hello") != null);
+}
+
 test "Page VT multi-line with styles" {
     const testing = std.testing;
     const alloc = testing.allocator;
