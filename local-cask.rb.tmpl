@@ -7,7 +7,7 @@ cask "ghostty-fork" do
   version "__VERSION__"
   sha256 "__SHA256__"
 
-  url "__URL__"
+  url "https://github.com/cgrossde/Releases/releases/download/ghostty-fork-v#{version}/Ghostty-fork-#{version}.zip"
   name "Ghostty (cgrossde fork)"
   desc "Ghostty with Quick Terminal tabs, sidebar, tab activity and scrollback restore"
   homepage "https://github.com/cgrossde/ghostty/tree/local"
@@ -19,7 +19,7 @@ cask "ghostty-fork" do
   auto_updates false
   conflicts_with cask: ["ghostty", "ghostty@tip"]
   depends_on arch: :arm64
-  depends_on macos: ">= :ventura"
+  depends_on macos: :ventura
 
   app "Ghostty.app"
   binary "#{appdir}/Ghostty.app/Contents/MacOS/ghostty"

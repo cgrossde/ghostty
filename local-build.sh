@@ -218,7 +218,6 @@ release() {
   git clone -q --depth 1 "https://github.com/${TAP_REPO}.git" "$tap"
   mkdir -p "$tap/Casks"
   sed -e "s/__VERSION__/$version/g" -e "s/__SHA256__/$sha256/g" \
-    -e "s|__URL__|https://github.com/$RELEASES_REPO/releases/download/$tag/Ghostty-fork-$version.zip|" \
     -e "s/__COMMIT__/$sha/g" \
     local-cask.rb.tmpl > "$tap/Casks/$CASK.rb"
   git -C "$tap" add "Casks/$CASK.rb"
