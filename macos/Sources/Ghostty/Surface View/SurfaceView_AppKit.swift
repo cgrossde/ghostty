@@ -8,8 +8,9 @@ import GhosttyKit
 extension Ghostty {
     /// The NSView implementation for a terminal surface.
     class SurfaceView: OSSurfaceView, Codable, Identifiable {
-        // The current title of the surface as defined by the pty. This can be
-        // changed with escape codes.
+        // The title the surface shows: `titles.shown`, i.e. the user's
+        // override, else a title restored from the last quit, else the
+        // title the pty set with escape codes.
         @Published private(set) var title: String = "" {
             didSet {
                 if !title.isEmpty {
@@ -218,10 +219,12 @@ extension Ghostty {
         // Timer to remove progress report after 15 seconds
         private var progressReportTimer: Timer?
 
-        // This is the title from the terminal. This is nil if we're currently using
-        // the terminal title as the main title property. If the title is set manually
-        // by the user, this is set to the prior value (which may be empty, but non-nil).
-        private var titleFromTerminal: String?
+        // Every title source; `title` follows `titles.shown`.
+        private var titles = SurfaceTitle() {
+            didSet {
+                if title != titles.shown { title = titles.shown }
+            }
+        }
 
         // The cached contents of the screen.
         private(set) var cachedScreenContents: CachedValue<String>
@@ -298,9 +301,7 @@ extension Ghostty {
 
             // Set a timer to show the ghost emoji after 500ms if no title is set
             titleFallbackTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
-                if let self = self, self.title.isEmpty {
-                    self.title = "👻"
-                }
+                self?.titles.fallBackIfEmpty()
             }
 
             // A drag can emit multiple selection changes. Debounce so screen
@@ -620,29 +621,21 @@ extension Ghostty {
         /// When set, this takes precedence over the title reported by pty.
         /// This computed property is placed here for code locality.
         var titleOverride: String? {
-            get {
-                titleFromTerminal != nil ? title : nil
-            }
-
-            set {
-                if let newValue, !newValue.isEmpty {
-                    // Set the title and prevent it from being changed automatically
-                    if titleFromTerminal == nil {
-                        // Only capture titleFromTerminal from pty, skip if it was set before by the user
-                        titleFromTerminal = title
-                    }
-                    title = newValue
-                    return
-                }
-
-                // Otherwise, set the title to be updated automatically
-                // We also need to reload the config for the "title" property to be
-                // used again by this surface, but only restore if an override was actually active.
-                guard let prevTitle = titleFromTerminal else { return }
-                titleFromTerminal = nil
-                setTitle(prevTitle)
-            }
+            get { titles.override }
+            set { titles.override = newValue?.isEmpty == false ? newValue : nil }
         }
+
+        /// The title this surface had when the app last quit, shown in place
+        /// of the program's title until the user uses the split. Set and
+        /// cleared by `ScrollbackRestore`.
+        var restoredTitle: String? {
+            get { titles.restored }
+            set { titles.restored = newValue }
+        }
+
+        /// The title the program set, if any, ignoring overrides and
+        /// restored titles.
+        var programTitle: String? { titles.program }
 
         func setTitle(_ title: String) {
             // This fixes an issue where very quick changes to the title could
@@ -654,12 +647,8 @@ extension Ghostty {
                 withTimeInterval: 0.075,
                 repeats: false
             ) { [weak self] _ in
-                // Set the title if it wasn't manually set.
-                guard self?.titleFromTerminal == nil else {
-                    self?.titleFromTerminal = title
-                    return
-                }
-                self?.title = title
+                // An override or restored title still wins; see `SurfaceTitle`.
+                self?.titles.live = title
             }
         }
 
@@ -1930,12 +1919,13 @@ extension Ghostty {
             // Show the output saved when the app last quit, if any.
             ScrollbackRestore.restore(into: self)
 
-            // Restore the saved title after initialization
+            // Restore the saved title after initialization. A user-set title
+            // stays; any other shows until the program sets its own.
             if let title = savedTitle {
-                self.title = title
-                // If this was a user-set title, we need to prevent it from being overwritten
                 if isUserSetTitle {
-                    self.titleFromTerminal = title
+                    titles.override = title
+                } else if title != SurfaceTitle.fallback {
+                    titles.live = title
                 }
             }
         }
@@ -1945,7 +1935,7 @@ extension Ghostty {
             try container.encode(pwd, forKey: .pwd)
             try container.encode(id.uuidString, forKey: .uuid)
             try container.encode(title, forKey: .title)
-            try container.encode(titleFromTerminal != nil, forKey: .isUserSetTitle)
+            try container.encode(titles.override != nil, forKey: .isUserSetTitle)
         }
     }
 }

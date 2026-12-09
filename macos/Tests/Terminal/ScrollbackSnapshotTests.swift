@@ -221,6 +221,41 @@ struct ScrollbackSnapshotTests {
         #expect(ScrollbackSnapshot.decode(Self.data(json)) == .init(savedAt: Self.saveTime))
     }
 
+    // MARK: Title
+
+    @Test func titleIsCarriedOverWhenUntouched() {
+        var restored = Self.restored()
+        restored.metadata.title = "fix-login-bug"
+        let saved = ScrollbackSnapshot.toSave(
+            restored: restored, interacted: false, signaled: false, title: "zsh", now: Date()
+        ) { Data() }
+        #expect(saved?.metadata.title == "fix-login-bug")
+    }
+
+    @Test func touchedSplitSavesTheProgramTitle() {
+        var restored = Self.restored()
+        restored.metadata.title = "fix-login-bug"
+        let saved = ScrollbackSnapshot.toSave(
+            restored: restored, interacted: true, signaled: false, title: "~/src", now: Date()
+        ) { Self.data("history\r\n$ ") }
+        #expect(saved?.metadata.title == "~/src")
+    }
+
+    @Test(arguments: [nil, ""] as [String?])
+    func missingTitleIsNotSaved(title: String?) {
+        let saved = ScrollbackSnapshot.toSave(
+            restored: nil, interacted: false, signaled: false, title: title, now: Self.saveTime
+        ) { Self.data("$ ") }
+        #expect(saved != nil)
+        #expect(saved?.metadata.title == nil)
+    }
+
+    @Test func metadataWithTitleRoundTrips() throws {
+        let metadata = ScrollbackSnapshot.Metadata(savedAt: Self.saveTime, title: "✳ fix-login-bug")
+        let encoded = try #require(ScrollbackSnapshot.encode(metadata))
+        #expect(ScrollbackSnapshot.decode(encoded) == metadata)
+    }
+
     @Test func blankOutputSavesNothing() {
         let saved = ScrollbackSnapshot.toSave(restored: nil, interacted: false, signaled: false, now: Self.saveTime) {
             Self.data("\(Self.esc)[0m\r\n── restored ──\r\n  \r\n")

@@ -11,6 +11,10 @@ enum ScrollbackSnapshot {
 
         /// The agent session the restored split offers to resume, if any.
         var resume: ResumeOffer?
+
+        /// The title the program in the split had set (not the user's
+        /// override), shown again after a restore until the split is used.
+        var title: String?
     }
 
     /// An agent session that quitting the app stopped in a split. Only an
@@ -86,11 +90,13 @@ enum ScrollbackSnapshot {
     /// removed; the replayed history stays, and since the dump is capped at
     /// two screens it cannot grow without bound. A resume offer is saved
     /// only when quitting `signaled` the split's job and the output then
-    /// ends with the job's resume hint.
+    /// ends with the job's resume hint. `title` is the title the program
+    /// set; an untouched split keeps its restored title instead.
     static func toSave(
         restored: Saved?,
         interacted: Bool,
         signaled: Bool,
+        title: String? = nil,
         now: Date,
         dump: () -> Data
     ) -> Saved? {
@@ -98,7 +104,8 @@ enum ScrollbackSnapshot {
         let output = stripDividers(dump())
         guard !isBlank(output) else { return nil }
         let resume = signaled ? resumeOffer(in: output) : nil
-        return Saved(output: output, metadata: Metadata(savedAt: now, resume: resume))
+        let title = title?.isEmpty == false ? title : nil
+        return Saved(output: output, metadata: Metadata(savedAt: now, resume: resume, title: title))
     }
 
     /// The session to offer when the last non-empty line of `data` is
