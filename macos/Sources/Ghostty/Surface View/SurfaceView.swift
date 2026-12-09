@@ -97,7 +97,6 @@ extension Ghostty {
                         onResume: { ScrollbackRestore.resume(surfaceView) },
                         onDismiss: { ScrollbackRestore.dropOffer(surfaceView) }
                     )
-                    .padding(.top, surfaceView.readonly ? 32 : 0)
                 }
 
                 // Show key state indicator for active key tables and/or pending key sequences
@@ -1039,7 +1038,7 @@ extension Ghostty {
 
     /// Offers to resume the agent session (Claude Code, omp) that quitting
     /// the app stopped in this restored surface. Styled like the read-only
-    /// badge and placed in the same top-right corner. It uses tap gestures,
+    /// badge, in the bottom-left corner. It uses tap gestures,
     /// not buttons, so it never takes keyboard focus from the terminal.
     struct ScrollbackResumePill: View {
         let offer: ScrollbackSnapshot.ResumeOffer
@@ -1048,9 +1047,9 @@ extension Ghostty {
 
         var body: some View {
             VStack {
-                HStack {
-                    Spacer()
+                Spacer()
 
+                HStack {
                     HStack(spacing: 0) {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.clockwise")
@@ -1089,10 +1088,10 @@ extension Ghostty {
                     .fixedSize()
                     .background(pillBackground)
                     .foregroundStyle(Color.accentColor)
+
+                    Spacer()
                 }
                 .padding(8)
-
-                Spacer()
             }
         }
 
