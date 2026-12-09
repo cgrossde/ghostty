@@ -168,11 +168,26 @@ struct ScrollbackSnapshotTests {
     }
 
     @Test(arguments: [
+        "claude --worktree \"plugins\" --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+        "claude --worktree 'plugins' --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+        "claude --worktree plugins --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+    ])
+    func parsesWorktreeHints(line: String) {
+        let offer = ScrollbackSnapshot.resumeOffer(in: Self.data("Resume this session with:\n\(line)\n"))
+        #expect(offer?.worktree == "plugins")
+        #expect(offer?.command == "claude --worktree plugins --resume 0f8fad5b-d9cb-469f-a165-70867728950e")
+    }
+
+    @Test(arguments: [
         "rm --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
         "claude --resume not-a-uuid",
         "claude --resume 0f8fad5b-d9cb-469f-a165-70867728950e; rm -rf ~",
         "claude --continue 0f8fad5b-d9cb-469f-a165-70867728950e",
         "claude --resume {0f8fad5b-d9cb-469f-a165-70867728950e}",
+        "claude --worktree \"a;rm\" --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+        "claude --worktree $(id) --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+        "claude --worktree -x --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+        "claude --model x --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
     ])
     func rejectsOtherLines(line: String) {
         #expect(ScrollbackSnapshot.resumeOffer(in: Self.data(line)) == nil)
