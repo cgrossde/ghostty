@@ -93,6 +93,10 @@ pub const StreamHandler = struct {
     /// this to determine if we need to default the window title.
     seen_title: bool = false,
 
+    /// Where the command the shell runs started, for keeping a job's
+    /// last screen when it is hung up (see `termio.scrollback`).
+    command: termio.scrollback.CommandTracker = .{},
+
     pub const Stream = terminal.Stream(StreamHandler);
 
     /// True if we have tmux control mode built in.
@@ -1486,6 +1490,7 @@ pub const StreamHandler = struct {
     ) !void {
         switch (cmd.action) {
             .end_input_start_output => {
+                self.command.commandStart(self.terminal);
                 self.surfaceMessageWriter(.start_command);
             },
 
@@ -1498,6 +1503,7 @@ pub const StreamHandler = struct {
                     break :code std.math.cast(u8, raw) orelse 1;
                 };
 
+                self.command.commandEnd(self.terminal);
                 self.surfaceMessageWriter(.{ .stop_command = code });
             },
 

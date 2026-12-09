@@ -2020,6 +2020,13 @@ pub const CAPI = struct {
         return surface.core_surface.io.hasForegroundJob();
     }
 
+    /// Keep the screen of the surface's foreground job for the next
+    /// `ghostty_surface_dump_recent_output` (see
+    /// `Surface.snapshotForegroundJob`). Returns true if there was a job.
+    export fn ghostty_surface_snapshot_foreground_job(surface: *Surface) bool {
+        return surface.core_surface.snapshotForegroundJob();
+    }
+
     /// Send SIGHUP to the surface's foreground job, leaving the shell
     /// running so it can print its exit output. Returns true if signaled.
     export fn ghostty_surface_hangup_foreground_job(surface: *Surface) bool {

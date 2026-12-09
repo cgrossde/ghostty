@@ -6,9 +6,12 @@ import OSLog
 /// the split is restored on the next launch, so a restored terminal shows
 /// where it left off. Before saving, jobs still running in a split get
 /// SIGHUP so they can print their exit output, such as Claude Code's
-/// "claude --resume <id>" hint. The shell itself is left alone. When a
-/// signaled Claude Code or omp printed such a hint, the restored split shows
-/// a Resume button (`ScrollbackResumePill`) that runs it.
+/// "claude --resume <id>" hint. The shell itself is left alone. The screen
+/// such a job showed is kept in place of its earlier output, between the
+/// history up to its command line and its exit output (core:
+/// `termio/scrollback.zig`). When a signaled Claude Code or omp printed
+/// such a hint, the restored split shows a Resume button
+/// (`ScrollbackResumePill`) that runs it.
 ///
 /// Files are keyed by the surface UUID, which window restoration keeps:
 /// `<uuid>.vt` holds the output, `<uuid>.json` its metadata (see
@@ -100,8 +103,14 @@ enum ScrollbackRestore {
         // title again.
         let titles = Dictionary(views.map { ($0.id, $0.programTitle) }, uniquingKeysWith: { first, _ in first })
 
+        // Keep each job's screen first: full-screen programs such as
+        // Claude Code draw on a screen that is gone once they exit. The
+        // dump then shows the history up to the job's command line, that
+        // screen, and what the job printed on exit. This also drops a
+        // screen kept by an earlier save.
         let signaled = views.filter { view in
-            guard let surface = view.surface else { return false }
+            guard let surface = view.surface,
+                  ghostty_surface_snapshot_foreground_job(surface) else { return false }
             return ghostty_surface_hangup_foreground_job(surface)
         }
         let signaledIDs = Set(signaled.map(\.id))

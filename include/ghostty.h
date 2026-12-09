@@ -1258,6 +1258,7 @@ GHOSTTY_API ghostty_surface_size_s ghostty_surface_size(ghostty_surface_t);
 GHOSTTY_API uint64_t ghostty_surface_foreground_pid(ghostty_surface_t);
 GHOSTTY_API ghostty_string_s ghostty_surface_tty_name(ghostty_surface_t);
 GHOSTTY_API bool ghostty_surface_has_foreground_job(ghostty_surface_t);
+GHOSTTY_API bool ghostty_surface_snapshot_foreground_job(ghostty_surface_t);
 GHOSTTY_API bool ghostty_surface_hangup_foreground_job(ghostty_surface_t);
 GHOSTTY_API ghostty_string_s ghostty_surface_dump_recent_output(ghostty_surface_t);
 GHOSTTY_API void ghostty_surface_feed_output(ghostty_surface_t, const char*, uintptr_t);
