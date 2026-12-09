@@ -22,6 +22,10 @@ import OSLog
 /// output with a single divider. A touched one saves a fresh dump with the
 /// earlier dividers removed. See `ScrollbackSnapshot.toSave`.
 ///
+/// The title the split's program had set is saved too. A restored split
+/// shows it in place of the new shell's title until it is touched (see
+/// `SurfaceTitle`); a user-set title still wins.
+///
 /// The resume offer goes away when the user clicks Resume or ×, or submits
 /// input in the split (Return, Enter, paste or drop).
 @MainActor
@@ -64,6 +68,7 @@ enum ScrollbackRestore {
     static func noteInput(_ view: Ghostty.SurfaceView, submitted: Bool) {
         guard restored[view.id] != nil else { return }
         touched.insert(view.id)
+        view.restoredTitle = nil
         if submitted { dropOffer(view) }
     }
 
@@ -91,6 +96,10 @@ enum ScrollbackRestore {
     /// recent output of every given surface and delete the files of all
     /// other surfaces.
     static func save(_ views: [Ghostty.SurfaceView]) async {
+        // Taken before hanging up: once a job exits, the shell sets its own
+        // title again.
+        let titles = Dictionary(views.map { ($0.id, $0.programTitle) }, uniquingKeysWith: { first, _ in first })
+
         let signaled = views.filter { view in
             guard let surface = view.surface else { return false }
             return ghostty_surface_hangup_foreground_job(surface)
@@ -130,6 +139,7 @@ enum ScrollbackRestore {
                 restored: restored[view.id],
                 interacted: touched.contains(view.id),
                 signaled: signaledIDs.contains(view.id),
+                title: titles[view.id] ?? nil,
                 now: now
             ) {
                 let output = ghostty_surface_dump_recent_output(surface)
@@ -178,6 +188,7 @@ enum ScrollbackRestore {
         }
 
         view.resumeOffer = metadata?.resume
+        view.restoredTitle = metadata?.title
 
         // Reset colours, styles and links the output may have left set. The
         // divider goes on a line of its own, without an empty line above it.

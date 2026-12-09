@@ -11,32 +11,51 @@ enum ScrollbackSnapshot {
 
         /// The agent session the restored split offers to resume, if any.
         var resume: ResumeOffer?
+
+        /// The title the program in the split had set (not the user's
+        /// override), shown again after a restore until the split is used.
+        var title: String?
     }
 
     /// An agent session that quitting the app stopped in a split. Only an
-    /// allow-listed tool and a UUID are kept, also when decoding, and the
-    /// command is rebuilt from them, so nothing else reaches the shell.
+    /// allow-listed tool, a UUID and an optional plain worktree name are
+    /// kept, also when decoding, and the command is rebuilt from them, so
+    /// nothing else reaches the shell.
     struct ResumeOffer: Codable, Equatable {
         let tool: String
         let session: String
+        /// Claude Code's `--worktree <name>`, when the session ran in one.
+        let worktree: String?
 
-        /// Agents whose "<tool> --resume <uuid>" exit hint is offered.
+        /// Agents whose "<tool> [--worktree <name>] --resume <uuid>" exit
+        /// hint is offered.
         static let tools = ["claude", "omp"]
 
-        init?(tool: String, session: String) {
+        init?(tool: String, session: String, worktree: String? = nil) {
             guard Self.tools.contains(tool),
                   session.count == 36,
                   session.allSatisfy({ $0 == "-" || $0.isHexDigit }),
                   UUID(uuidString: session) != nil else { return nil }
+            if let worktree, !Self.isPlainName(worktree) { return nil }
             self.tool = tool
             self.session = session
+            self.worktree = worktree
+        }
+
+        /// Letters, digits, '.', '_' and '-', not starting with '-' or '.':
+        /// safe to pass to the shell unquoted.
+        static func isPlainName(_ name: String) -> Bool {
+            guard (1...64).contains(name.count),
+                  let first = name.first, first != "-", first != "." else { return false }
+            return name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }
         }
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             let tool = try container.decode(String.self, forKey: .tool)
             let session = try container.decode(String.self, forKey: .session)
-            guard let offer = Self(tool: tool, session: session) else {
+            let worktree = try container.decodeIfPresent(String.self, forKey: .worktree)
+            guard let offer = Self(tool: tool, session: session, worktree: worktree) else {
                 throw DecodingError.dataCorruptedError(
                     forKey: .session, in: container, debugDescription: "not a resumable session")
             }
@@ -44,7 +63,10 @@ enum ScrollbackSnapshot {
         }
 
         /// The command that resumes the session, without a newline.
-        var command: String { "\(tool) --resume \(session)" }
+        var command: String {
+            if let worktree { return "\(tool) --worktree \(worktree) --resume \(session)" }
+            return "\(tool) --resume \(session)"
+        }
 
         /// The agent's name as shown to the user.
         var displayName: String { tool == "claude" ? "Claude" : tool }
@@ -68,11 +90,13 @@ enum ScrollbackSnapshot {
     /// removed; the replayed history stays, and since the dump is capped at
     /// two screens it cannot grow without bound. A resume offer is saved
     /// only when quitting `signaled` the split's job and the output then
-    /// ends with the job's resume hint.
+    /// ends with the job's resume hint. `title` is the title the program
+    /// set; an untouched split keeps its restored title instead.
     static func toSave(
         restored: Saved?,
         interacted: Bool,
         signaled: Bool,
+        title: String? = nil,
         now: Date,
         dump: () -> Data
     ) -> Saved? {
@@ -80,20 +104,37 @@ enum ScrollbackSnapshot {
         let output = stripDividers(dump())
         guard !isBlank(output) else { return nil }
         let resume = signaled ? resumeOffer(in: output) : nil
-        return Saved(output: output, metadata: Metadata(savedAt: now, resume: resume))
+        let title = title?.isEmpty == false ? title : nil
+        return Saved(output: output, metadata: Metadata(savedAt: now, resume: resume, title: title))
     }
 
     /// The session to offer when the last non-empty line of `data` is
-    /// exactly an agent's exit hint "<tool> --resume <uuid>", i.e. the agent
-    /// exited and printed nothing after. Anything else is ignored.
+    /// exactly an agent's exit hint, i.e. the agent exited and printed
+    /// nothing after: "<tool> --resume <uuid>", or Claude Code's
+    /// "claude --worktree <name> --resume <uuid>" (name optionally quoted).
+    /// Anything else is ignored.
     static func resumeOffer(in data: Data) -> ResumeOffer? {
         guard let line = plainText(data)
             .split(whereSeparator: \.isNewline)
             .map({ $0.trimmingCharacters(in: .whitespaces) })
             .last(where: { !$0.isEmpty }) else { return nil }
         let parts = line.split(separator: " ").map(String.init)
-        guard parts.count == 3, parts[1] == "--resume" else { return nil }
-        return ResumeOffer(tool: parts[0], session: parts[2])
+        switch parts.count {
+        case 3 where parts[1] == "--resume":
+            return ResumeOffer(tool: parts[0], session: parts[2])
+        case 5 where parts[1] == "--worktree" && parts[3] == "--resume":
+            return ResumeOffer(tool: parts[0], session: parts[4], worktree: unquoted(parts[2]))
+        default:
+            return nil
+        }
+    }
+
+    /// `name` without one pair of surrounding double or single quotes.
+    private static func unquoted(_ name: String) -> String {
+        for q in ["\"", "'"] where name.count >= 2 && name.hasPrefix(q) && name.hasSuffix(q) {
+            return String(name.dropFirst().dropLast())
+        }
+        return name
     }
 
     static func encode(_ metadata: Metadata) -> Data? {

@@ -168,11 +168,26 @@ struct ScrollbackSnapshotTests {
     }
 
     @Test(arguments: [
+        "claude --worktree \"plugins\" --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+        "claude --worktree 'plugins' --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+        "claude --worktree plugins --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+    ])
+    func parsesWorktreeHints(line: String) {
+        let offer = ScrollbackSnapshot.resumeOffer(in: Self.data("Resume this session with:\n\(line)\n"))
+        #expect(offer?.worktree == "plugins")
+        #expect(offer?.command == "claude --worktree plugins --resume 0f8fad5b-d9cb-469f-a165-70867728950e")
+    }
+
+    @Test(arguments: [
         "rm --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
         "claude --resume not-a-uuid",
         "claude --resume 0f8fad5b-d9cb-469f-a165-70867728950e; rm -rf ~",
         "claude --continue 0f8fad5b-d9cb-469f-a165-70867728950e",
         "claude --resume {0f8fad5b-d9cb-469f-a165-70867728950e}",
+        "claude --worktree \"a;rm\" --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+        "claude --worktree $(id) --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+        "claude --worktree -x --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
+        "claude --model x --resume 0f8fad5b-d9cb-469f-a165-70867728950e",
     ])
     func rejectsOtherLines(line: String) {
         #expect(ScrollbackSnapshot.resumeOffer(in: Self.data(line)) == nil)
@@ -204,6 +219,41 @@ struct ScrollbackSnapshotTests {
     @Test func metadataWithoutOfferDecodes() {
         let json = #"{"savedAt":"2026-12-08T14:02:00Z"}"#
         #expect(ScrollbackSnapshot.decode(Self.data(json)) == .init(savedAt: Self.saveTime))
+    }
+
+    // MARK: Title
+
+    @Test func titleIsCarriedOverWhenUntouched() {
+        var restored = Self.restored()
+        restored.metadata.title = "fix-login-bug"
+        let saved = ScrollbackSnapshot.toSave(
+            restored: restored, interacted: false, signaled: false, title: "zsh", now: Date()
+        ) { Data() }
+        #expect(saved?.metadata.title == "fix-login-bug")
+    }
+
+    @Test func touchedSplitSavesTheProgramTitle() {
+        var restored = Self.restored()
+        restored.metadata.title = "fix-login-bug"
+        let saved = ScrollbackSnapshot.toSave(
+            restored: restored, interacted: true, signaled: false, title: "~/src", now: Date()
+        ) { Self.data("history\r\n$ ") }
+        #expect(saved?.metadata.title == "~/src")
+    }
+
+    @Test(arguments: [nil, ""] as [String?])
+    func missingTitleIsNotSaved(title: String?) {
+        let saved = ScrollbackSnapshot.toSave(
+            restored: nil, interacted: false, signaled: false, title: title, now: Self.saveTime
+        ) { Self.data("$ ") }
+        #expect(saved != nil)
+        #expect(saved?.metadata.title == nil)
+    }
+
+    @Test func metadataWithTitleRoundTrips() throws {
+        let metadata = ScrollbackSnapshot.Metadata(savedAt: Self.saveTime, title: "✳ fix-login-bug")
+        let encoded = try #require(ScrollbackSnapshot.encode(metadata))
+        #expect(ScrollbackSnapshot.decode(encoded) == metadata)
     }
 
     @Test func blankOutputSavesNothing() {
