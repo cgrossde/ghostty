@@ -81,6 +81,9 @@ extension Ghostty {
         // Cancellable for the debounced accessibility selection-change post.
         private var accessibilitySelectionCancellable: AnyCancellable?
 
+        // Keeps `titles.folder` on the current folder's name.
+        private var pwdCancellable: AnyCancellable?
+
         // Whether the pointer should be visible or not
         @Published private(set) var pointerStyle: CursorStyle = .horizontalText
 
@@ -303,6 +306,12 @@ extension Ghostty {
             titleFallbackTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
                 self?.titles.fallBackIfEmpty()
             }
+
+            // A restored title shows after the current folder's name.
+            pwdCancellable = $pwd
+                .map { $0.map { URL(fileURLWithPath: $0).lastPathComponent } }
+                .removeDuplicates()
+                .sink { [weak self] in self?.titles.folder = $0 }
 
             // A drag can emit multiple selection changes. Debounce so screen
             // readers hear one announcement once the selection settles.
