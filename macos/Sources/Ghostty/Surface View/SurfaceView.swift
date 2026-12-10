@@ -1038,7 +1038,7 @@ extension Ghostty {
 
     /// Offers to resume the agent session (Claude Code, omp) that quitting
     /// the app stopped in this restored surface. Styled like the read-only
-    /// badge, in the bottom-left corner. It uses tap gestures,
+    /// badge, large and centred in the split. It uses tap gestures,
     /// not buttons, so it never takes keyboard focus from the terminal.
     struct ScrollbackResumePill: View {
         let offer: ScrollbackSnapshot.ResumeOffer
@@ -1046,61 +1046,54 @@ extension Ghostty {
         let onDismiss: () -> Void
 
         var body: some View {
-            VStack {
-                Spacer()
-
-                HStack {
-                    HStack(spacing: 0) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 12))
-                            Text("Resume \(offer.displayName) session")
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                        .padding(.leading, 8)
-                        .padding(.trailing, 6)
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: onResume)
-                        .backport.pointerStyle(.link)
-                        .help("Run \(offer.command)")
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Resume \(offer.displayName) session")
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction { onResume() }
-
-                        Divider()
-                            .frame(height: 14)
-
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .contentShape(Rectangle())
-                            .onTapGesture(perform: onDismiss)
-                            .backport.pointerStyle(.link)
-                            .help("Dismiss")
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Dismiss resume offer")
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { onDismiss() }
-                    }
-                    .fixedSize()
-                    .background(pillBackground)
-                    .foregroundStyle(Color.accentColor)
-
-                    Spacer()
+            HStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 28, weight: .semibold))
+                    Text("Resume \(offer.displayName) session")
+                        .font(.system(size: 28, weight: .semibold))
                 }
-                .padding(8)
+                .padding(.leading, 22)
+                .padding(.trailing, 16)
+                .padding(.vertical, 14)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onResume)
+                .backport.pointerStyle(.link)
+                .help("Run \(offer.command)")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Resume \(offer.displayName) session")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { onResume() }
+
+                Divider()
+                    .frame(height: 34)
+
+                Image(systemName: "xmark")
+                    .font(.system(size: 22, weight: .semibold))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onDismiss)
+                    .backport.pointerStyle(.link)
+                    .help("Dismiss")
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Dismiss resume offer")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { onDismiss() }
             }
+            .fixedSize()
+            .background(pillBackground)
+            .foregroundStyle(Color.accentColor)
+            .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
 
         private var pillBackground: some View {
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: 14)
                 .fill(.regularMaterial)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1.5)
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 2)
                 )
         }
     }
