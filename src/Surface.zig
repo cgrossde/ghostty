@@ -184,6 +184,9 @@ command_timer: ?std.Io.Timestamp = null,
 /// Search state
 search: ?Search = null,
 
+/// The screen of a foreground job kept by `snapshotForegroundJob`.
+job_screen: ?termio.scrollback.JobScreen = null,
+
 /// Used to rate limit BEL handling.
 last_bell_time: ?std.Io.Timestamp = null,
 
@@ -855,6 +858,7 @@ pub fn deinit(self: *Surface) void {
     self.renderer_thread.deinit();
     self.io_thread.deinit();
     self.mouse.selection_gesture.deinit(&self.io.terminal);
+    if (self.job_screen) |*s| s.deinit(self.alloc, &self.io.terminal);
     self.io.deinit();
 
     if (self.inspector) |v| {
@@ -6869,35 +6873,51 @@ pub fn getProcessInfo(self: *Surface, comptime info: ProcessInfo) ?ProcessInfo.T
     return self.io.getProcessInfo(info);
 }
 
+/// Keep the screen of the job running in the foreground, if any, for the
+/// next `dumpRecentOutput`. Call before hanging the job up. Returns true
+/// if there was a job. See `termio.scrollback`.
+pub fn snapshotForegroundJob(self: *Surface) bool {
+    const has_job = self.io.hasForegroundJob();
+
+    self.renderer_state.mutex.lockUncancelable(global.io());
+    defer self.renderer_state.mutex.unlock(global.io());
+
+    const t = &self.io.terminal;
+    if (self.job_screen) |*s| s.deinit(self.alloc, t);
+    self.job_screen = null;
+    if (!has_job) return false;
+
+    self.job_screen = termio.scrollback.JobScreen.take(
+        self.alloc,
+        t,
+        self.io.terminal_stream.handler.command.outputStart(),
+    ) catch |err| {
+        log.err("error keeping the foreground job's screen err={}", .{err});
+        return false;
+    };
+    return true;
+}
+
 /// The recent output of the primary screen as VT sequences, for showing
-/// again after a relaunch: up to two screens of rows ending above the
-/// cursor row. The cursor row holds the live prompt, which the restored
-/// shell prints again. Returns null when there is nothing above the cursor.
+/// again after a relaunch, ending above the cursor row (the live prompt,
+/// which the restored shell prints again). After `snapshotForegroundJob`,
+/// that is the history up to the job's command line, the job's last
+/// screen and what it printed since; otherwise up to two screens of
+/// rows. Returns null when there is nothing to show.
 pub fn dumpRecentOutput(self: *Surface, alloc: Allocator) !?[:0]u8 {
     self.renderer_state.mutex.lockUncancelable(global.io());
     defer self.renderer_state.mutex.unlock(global.io());
 
     const t = &self.io.terminal;
-    const screen = t.screens.get(.primary) orelse return null;
-    var bottom = screen.cursor.page_pin.up(1) orelse return null;
-    bottom.x = screen.pages.cols - 1;
-    var top = switch (bottom.upOverflow(@as(usize, screen.pages.rows) * 2 - 1)) {
-        .offset => |v| v,
-        .overflow => |v| v.end,
+    defer if (self.job_screen) |*s| {
+        s.deinit(self.alloc, t);
+        self.job_screen = null;
     };
-    top.x = 0;
-
-    var aw: std.Io.Writer.Allocating = .init(alloc);
-    errdefer aw.deinit();
-    const ScreenFormatter = terminal.formatter.ScreenFormatter;
-    var formatter: ScreenFormatter = .init(screen, .{
-        .emit = .vt,
-        .unwrap = true,
-        .trim = true,
-    });
-    formatter.content = .{ .selection = terminal.Selection.init(top, bottom, false) };
-    try formatter.format(&aw.writer);
-    return try aw.toOwnedSliceSentinel(0);
+    return termio.scrollback.dump(
+        alloc,
+        t,
+        if (self.job_screen) |*s| s else null,
+    );
 }
 
 /// Process bytes as though the pty had written them. Used to replay

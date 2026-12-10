@@ -193,6 +193,16 @@ struct ScrollbackSnapshotTests {
         #expect(ScrollbackSnapshot.resumeOffer(in: Self.data(line)) == nil)
     }
 
+    @Test func parsesHintAfterKeptJobScreen() {
+        // A dump with a job's last screen: history, screen and exit output
+        // joined by style and link resets (core: termio/scrollback.zig).
+        let reset = "\u{1b}[0m\u{1b}]8;;\u{1b}\\\r\n"
+        let text = "% claude" + reset
+            + "\u{1b}[1m╭─ Claude\u{1b}[0m\r\n│ \u{1b}]8;;https://x\u{1b}\\link\u{1b}]8;;\u{1b}\\" + reset
+            + "Resume this session with:\r\nclaude --resume \(Self.session)"
+        #expect(ScrollbackSnapshot.resumeOffer(in: Self.data(text))?.session == Self.session)
+    }
+
     @Test func hintFollowedByOutputIsIgnored() {
         let text = "claude --resume \(Self.session)\n$ echo hi\nhi\n"
         #expect(ScrollbackSnapshot.resumeOffer(in: Self.data(text)) == nil)
