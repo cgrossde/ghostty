@@ -14,6 +14,10 @@ struct SurfaceTitle: Equatable {
     /// `ScrollbackRestore`.
     var restored: String?
 
+    /// The name of the surface's current folder, shown before a restored
+    /// title as "<folder> | <restored title>".
+    var folder: String?
+
     /// The title the program last set (OSC 0/2, or the `title` config).
     var live: String = "" {
         didSet { usesFallback = false }
@@ -23,10 +27,14 @@ struct SurfaceTitle: Equatable {
     /// next live title replaces it.
     var usesFallback = false
 
-    /// The title to show: override, then restored title, then live title.
+    /// The title to show: override, then restored title (after the current
+    /// folder's name, when known), then live title.
     var shown: String {
         if let override, !override.isEmpty { return override }
-        if let restored, !restored.isEmpty { return restored }
+        if let restored, !restored.isEmpty {
+            if let folder, !folder.isEmpty { return "\(folder) | \(restored)" }
+            return restored
+        }
         return usesFallback ? Self.fallback : live
     }
 

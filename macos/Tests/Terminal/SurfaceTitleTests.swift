@@ -17,6 +17,20 @@ struct SurfaceTitleTests {
         #expect(title.program == "zsh")
     }
 
+    @Test func restoredTitleFollowsTheFolderName() {
+        var title = SurfaceTitle()
+        title.restored = "fix-login-bug"
+        title.live = "cgross@host: ~/Code/ghostty"
+        title.folder = "ghostty"
+        #expect(title.shown == "ghostty | fix-login-bug")
+        // Saved at quit without the folder, so it never accumulates.
+        #expect(title.program == "cgross@host: ~/Code/ghostty")
+        title.folder = "src"
+        #expect(title.shown == "src | fix-login-bug")
+        title.restored = nil
+        #expect(title.shown == "cgross@host: ~/Code/ghostty")
+    }
+
     @Test func overrideWinsOverEverything() {
         var title = SurfaceTitle()
         title.restored = "fix-login-bug"
