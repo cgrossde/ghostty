@@ -40,6 +40,9 @@ class QuickTerminalController: BaseTerminalController {
     // The active space when the quick terminal was last shown.
     private var previousActiveSpace: CGSSpace?
 
+    /// Defers the autohide while a drag or the Dock has focus.
+    private var autoHide: QuickTerminalAutoHide?
+
     /// Cache for per-screen window state.
     let screenStateCache: QuickTerminalScreenStateCache
 
@@ -188,6 +191,11 @@ class QuickTerminalController: BaseTerminalController {
         // window close so we can animate out.
         window.delegate = self
 
+        autoHide = QuickTerminalAutoHide(
+            window: window,
+            hide: { [weak self] in self?.hideAfterLosingFocus() },
+            keep: { [weak self] in self?.regainFocus() })
+
         // The quick window is restored by `screenStateCache`.
         // We disable this for better control
         window.isRestorable = false
@@ -226,6 +234,7 @@ class QuickTerminalController: BaseTerminalController {
 
     override func windowDidBecomeKey(_ notification: Notification) {
         super.windowDidBecomeKey(notification)
+        autoHide?.cancel()
 
         // If we're not visible we don't care to run the logic below. It only
         // applies if we can be seen.
@@ -251,6 +260,7 @@ class QuickTerminalController: BaseTerminalController {
         // If our app is still active, then it means that we're switching
         // to another window within our app, so we remove the previous app
         // so we don't restore it.
+        let appBeforeResign = previousApp
         if NSApp.isActive {
             self.previousApp = nil
         }
@@ -260,38 +270,63 @@ class QuickTerminalController: BaseTerminalController {
         hiddenDock?.restore()
 
         if derivedConfig.quickTerminalAutoHide {
-            switch derivedConfig.quickTerminalSpaceBehavior {
-            case .remain:
-                // If we lose focus on the active space, then we can animate out
+            // Wait while a drag or the Dock has focus (QuickTerminalAutoHide),
+            // unless we lost focus to a space change, which `.move` follows now.
+            let spaceChanged = derivedConfig.quickTerminalSpaceBehavior == .move
+                && previousActiveSpace != CGSSpace.active()
+            if !spaceChanged, autoHide?.resignedKey() == true {
+                // Focus went to the Dock or a drag, not to another of our
+                // windows: keep the app to restore. hideAfterLosingFocus
+                // re-checks once the deferral ends.
+                previousApp = appBeforeResign
+                return
+            }
+            hideAfterLosingFocus()
+        }
+    }
+
+    /// The autohide after losing focus: animate out, or follow a space change.
+    private func hideAfterLosingFocus() {
+        guard visible else { return }
+        if NSApp.isActive { previousApp = nil }
+        switch derivedConfig.quickTerminalSpaceBehavior {
+        case .remain:
+            // If we lose focus on the active space, then we can animate out
+            animateOut()
+
+        case .move:
+            let currentActiveSpace = CGSSpace.active()
+            if previousActiveSpace == currentActiveSpace {
+                // We haven't moved spaces. We lost focus to another app on the
+                // current space. Animate out.
                 animateOut()
+            } else {
+                // We've moved to a different space.
 
-            case .move:
-                let currentActiveSpace = CGSSpace.active()
-                if previousActiveSpace == currentActiveSpace {
-                    // We haven't moved spaces. We lost focus to another app on the
-                    // current space. Animate out.
-                    animateOut()
-                } else {
-                    // We've moved to a different space.
-
-                    // If we're fullscreen, we need to exit fullscreen because the visible
-                    // bounds may have changed causing a new behavior.
-                    if let fullscreenStyle, fullscreenStyle.isFullscreen {
-                        fullscreenStyle.exit()
-                        DispatchQueue.main.async {
-                            self.onToggleFullscreen()
-                        }
-                    }
-
-                    // Make the window visible again on this space
+                // If we're fullscreen, we need to exit fullscreen because the visible
+                // bounds may have changed causing a new behavior.
+                if let fullscreenStyle, fullscreenStyle.isFullscreen {
+                    fullscreenStyle.exit()
                     DispatchQueue.main.async {
-                        self.window?.makeKeyAndOrderFront(nil)
+                        self.onToggleFullscreen()
                     }
-
-                    self.previousActiveSpace = currentActiveSpace
                 }
+
+                // Make the window visible again on this space
+                DispatchQueue.main.async {
+                    self.window?.makeKeyAndOrderFront(nil)
+                }
+
+                self.previousActiveSpace = currentActiveSpace
             }
         }
+    }
+
+    /// A drop landed on us while the autohide was deferred: take focus back.
+    private func regainFocus() {
+        guard visible, let window else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        makeWindowKey(window, retries: 10)
     }
 
     /// Clears the rename target once the title prompt sheet (or any sheet
@@ -451,6 +486,7 @@ class QuickTerminalController: BaseTerminalController {
         // Set our visibility state
         guard !visible else { return }
         visible = true
+        autoHide?.cancel()
 
         // Treat new-surface actions as ours while focus settles (see isAnimatingIn).
         // Bound to the animation duration (plus a small buffer) so it can't stick.
@@ -519,6 +555,7 @@ class QuickTerminalController: BaseTerminalController {
         // Set our visibility state
         guard visible else { return }
         visible = false
+        autoHide?.cancel()
         isAnimatingIn = false
 
         // Notify the change

@@ -2346,6 +2346,7 @@ extension Ghostty.SurfaceView {
         let content = pb.getOpinionatedStringContents()
 
         if let content {
+            NotificationCenter.default.post(name: .ghosttySurfaceDidAcceptDrop, object: self)
             DispatchQueue.main.async {
                 // Dropped text is untrusted, so it goes through the same
                 // paste protection as a clipboard paste.
