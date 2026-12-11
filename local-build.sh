@@ -37,6 +37,7 @@ FEATURES=(              # branches on origin merged into local, in order
   feat/qt-tab-activity
   feat/scrollback-restore
   fix/links
+  feat/qt-drag-autohide
 )
 SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"
 APP=macos/build/ReleaseLocal/Ghostty.app
