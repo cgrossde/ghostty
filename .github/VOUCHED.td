@@ -61,6 +61,7 @@ aredmondd
 arneshbanerjee
 arvin7liu
 aryanhamedani
+aster-void
 athaapa
 atomk
 aurelleb
@@ -78,6 +79,7 @@ beryesa
 binaryfire
 bitigchi
 bkircher
+bkorumaz
 bleikurr
 bo2themax
 bousii
@@ -201,11 +203,14 @@ illiakrauchanka
 inv1x
 j-c-m
 j0hnm4r5
+jackdalberg
+jackfreem
 jacobsandlund
 jake-stewart
 jakeriksen
 -jamesarch Bad AI etiquette
 jamylak
+janhejzl
 jarred-sumner
 jcollie
 jesusvazquez
@@ -333,6 +338,7 @@ paaloeye
 pan93412
 pangoraw
 pauley-unsaturated
+pavolulicny
 pearkes
 pedronaugusto
 peilingjiang
@@ -365,6 +371,7 @@ reo101
 rewdy
 rgehan
 rhodes-b
+-ridloabelian slop comment machine gun
 rightaditya
 -riskirills66 Demonstrated indefensibly poor taste, judgement and AI steering capabilities
 rjwittams
@@ -393,6 +400,7 @@ shorsher
 shreeve
 silveirapf
 simonbcn
+sleepychaos
 slowdub
 slsrepo
 sm010422
@@ -442,12 +450,14 @@ voidnv
 williamhcarter
 wyounas
 xandris
+xd009642
 yabbal
 yak3d
 yamshta
 ydah
 yeager
 yinxiangshi
+zariel
 -zaviro
 zenangst
 zenyr
