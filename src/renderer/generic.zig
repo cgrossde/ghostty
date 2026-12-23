@@ -1568,12 +1568,35 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
 
             // Outside the critical area we can update our links to contain
             // our regex results.
+            // A path found on the file system replaces the regex match under
+            // the mouse, so that the underline shows what a click opens.
+            const mouse_path: ?renderer.State.Mouse.CellRange =
+                if (critical.mouse.point != null and
+                critical.mouse.mods.equal(inputpkg.ctrlOrSuper(.{})))
+                    critical.mouse.path
+                else
+                    null;
+            if (mouse_path) |path| {
+                const rows = self.terminal_state.rows;
+                const cols = self.terminal_state.cols;
+                var y = path.start.y;
+                while (y <= path.end.y and y < rows) : (y += 1) {
+                    var x = if (y == path.start.y) path.start.x else 0;
+                    const end_x = if (y == path.end.y) path.end.x else cols -| 1;
+                    while (x <= end_x and x < cols) : (x += 1) {
+                        critical.links.put(arena_alloc, .{ .x = x, .y = y }, {}) catch |err| {
+                            log.warn("error highlighting path err={}", .{err});
+                            break;
+                        };
+                    }
+                }
+            }
             self.config.links.renderCellMap(
                 arena_alloc,
                 &critical.links,
                 &self.terminal_state,
-                state.mouse.point,
-                state.mouse.mods,
+                if (mouse_path == null) critical.mouse.point else null,
+                critical.mouse.mods,
             ) catch |err| {
                 log.warn("error searching for regex links err={}", .{err});
             };

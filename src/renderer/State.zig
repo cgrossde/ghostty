@@ -114,6 +114,17 @@ pub const Mouse = struct {
     /// This could really just be mods in general and we probably will
     /// move it out of mouse state at some point.
     mods: inputpkg.Mods = .{},
+
+    /// The cells of the file path under the mouse, if the link there is a
+    /// path found on the file system rather than by a link regex. Only
+    /// valid while `point` is set and the link modifier is held.
+    path: ?CellRange = null,
+
+    /// A range of viewport cells in reading order, both ends inclusive.
+    pub const CellRange = struct {
+        start: terminalpkg.point.Coordinate,
+        end: terminalpkg.point.Coordinate,
+    };
 };
 
 /// The pre-edit state. See Surface.preeditCallback for more information.
