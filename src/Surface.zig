@@ -22,6 +22,7 @@ const Allocator = std.mem.Allocator;
 const ArenaAllocator = std.heap.ArenaAllocator;
 const global = @import("global.zig");
 const oni = @import("oniguruma");
+const path_at_cursor = @import("path_at_cursor.zig");
 const simd = @import("simd/main.zig");
 const crash = @import("crash/main.zig");
 const unicode = @import("unicode/main.zig");
@@ -1732,6 +1733,7 @@ fn mouseRefreshLinks(
     // Get our link at the current position. This returns null if there
     // isn't a link OR if we shouldn't be showing links for some reason
     // (see further comments for cases).
+    var path: ?rendererpkg.State.Mouse.CellRange = null;
     const link_: ?apprt.action.MouseOverLink, const preview: bool = link: {
         // If we clicked and our mouse moved cells then we never
         // highlight links until the mouse is unclicked. This follows
@@ -1752,6 +1754,7 @@ fn mouseRefreshLinks(
         }
 
         const link = (try self.linkAtPos(pos)) orelse break :link .{ null, false };
+        if (link.path) path = self.viewportRange(link.selection);
         switch (link.action) {
             .open => {
                 const str = try self.io.terminal.screens.active.selectionString(alloc, .{
@@ -1783,6 +1786,7 @@ fn mouseRefreshLinks(
     // apprt so it can highlight it.
     if (link_) |link| {
         self.renderer_state.mouse.point = pos_vp;
+        self.renderer_state.mouse.path = path;
         self.mouse.over_link = true;
         self.renderer_state.terminal.screens.active.dirty.hyperlink_hover = true;
         _ = try self.rt_app.performAction(
@@ -4596,6 +4600,9 @@ fn promptClickRelativeRow(
 const Link = struct {
     action: input.Link.Action,
     selection: terminal.Selection,
+
+    /// True if this is a path found on the file system, not a regex match.
+    path: bool = false,
 };
 
 /// Returns the link at the given cursor position, if any.
@@ -4632,6 +4639,23 @@ fn linkAtPos(
 
     // Fall back to configured links
     return try self.linkAtPin(mouse_pin, mouse_mods);
+}
+
+/// The viewport cells of a selection, without any part above the viewport.
+/// Null if the selection ends above it.
+///
+/// Requires the renderer state mutex is held.
+fn viewportRange(
+    self: *Surface,
+    sel: terminal.Selection,
+) ?rendererpkg.State.Mouse.CellRange {
+    const pages = &self.renderer_state.terminal.screens.active.pages;
+    const end = pages.pointFromPin(.viewport, sel.end()) orelse return null;
+    const start = pages.pointFromPin(.viewport, sel.start());
+    return .{
+        .start = if (start) |pt| pt.coord() else .{},
+        .end = end.coord(),
+    };
 }
 
 /// Detects if a link is present at the given pin.
@@ -4675,6 +4699,14 @@ fn linkAtPin(
             defer match.deinit();
             const sel = match.selection();
             if (!sel.contains(screen, mouse_pin)) continue;
+
+            // An existing path beats a regex match, which stops at spaces
+            // or runs on into the text after the path. Not for URLs.
+            const text = strmap.string[match.offset..][@intCast(match.region.starts()[0])..@intCast(match.region.ends()[0])];
+            if (link.action == .open and !hasScheme(text)) {
+                if (try self.existingPathAt(strmap, mouse_pin, mouse_mods)) |path| return path;
+            }
+
             return .{
                 .action = link.action,
                 .selection = sel,
@@ -4682,42 +4714,68 @@ fn linkAtPin(
         }
     }
 
-    // Like iTerm2, fall back to the word under the cursor when it names a
-    // file or folder that exists. Bare names such as README.md have no "/"
-    // for the path regex to anchor on. Only with the link modifier held,
-    // since this touches the file system.
-    if (mouse_mods) |mods| if (mods.equal(input.ctrlOrSuper(.{}))) {
-        if (try self.existingPathWordAt(mouse_pin)) |sel| {
-            return .{ .action = .open, .selection = sel };
-        }
-    };
-
-    return null;
+    // Bare names such as README.md have no "/" for the path regex to
+    // anchor on, so like iTerm2 look for an existing path here as well.
+    return try self.existingPathAt(strmap, mouse_pin, mouse_mods);
 }
 
-/// The word at `pin` if it names an existing file or folder (see
-/// `resolvePathForOpening`), without trailing sentence periods.
+/// The longest text around `pin` in `line` that names an existing file or
+/// folder (see `resolvePathForOpening`). It may contain spaces. Only with
+/// the link modifier held, since this touches the file system.
 ///
 /// Requires the renderer state mutex is held.
-fn existingPathWordAt(self: *Surface, pin: terminal.Pin) !?terminal.Selection {
-    const screen: *terminal.Screen = self.renderer_state.terminal.screens.active;
-    const sel = screen.selectWord(pin, self.config.selection_word_chars) orelse return null;
-    const word = try screen.selectionString(self.alloc, .{ .sel = sel, .trim = false });
-    defer self.alloc.free(word);
+fn existingPathAt(
+    self: *Surface,
+    line: terminal.StringMap,
+    pin: terminal.Pin,
+    mouse_mods: ?input.Mods,
+) !?Link {
+    const mods = mouse_mods orelse return null;
+    if (!mods.equal(input.ctrlOrSuper(.{}))) return null;
 
-    const name = std.mem.trimEnd(u8, word, ".");
-    if (name.len == 0) return null;
-    const resolved = try self.resolvePathForOpening(name) orelse return null;
-    self.alloc.free(resolved);
+    // The second cell of a wide character has no text of its own.
+    var text_pin = pin;
+    if (pin.rowAndCell().cell.wide == .spacer_tail) text_pin.x -|= 1;
 
-    // Drop the trimmed periods from the selection so a click opens `name`.
-    var end = sel.end();
-    const trimmed = word.len - name.len;
-    if (trimmed > 0) {
-        if (end.x < trimmed) return null;
-        end.x -= @intCast(trimmed);
-    }
-    return terminal.Selection.init(sel.start(), end, false);
+    const cursor = for (0..line.string.len) |i| {
+        const p = line.map.get(i) orelse return null;
+        if (p.eql(text_pin)) break i;
+    } else return null;
+
+    const Files = struct {
+        surface: *Surface,
+
+        pub fn exists(files: @This(), path: []const u8) !bool {
+            const resolved = try files.surface.resolvePathForOpening(path) orelse
+                return false;
+            files.surface.alloc.free(resolved);
+            return true;
+        }
+    };
+    const range = try path_at_cursor.find(
+        line.string,
+        cursor,
+        self.config.selection_word_chars,
+        Files{ .surface = self },
+    ) orelse return null;
+
+    return .{
+        .action = .open,
+        .selection = .init(
+            line.map.get(range.start) orelse return null,
+            line.map.get(range.end - 1) orelse return null,
+            false,
+        ),
+        .path = true,
+    };
+}
+
+/// Whether link text starts with a URL scheme such as "https:".
+fn hasScheme(text: []const u8) bool {
+    const colon = std.mem.indexOfScalar(u8, text, ':') orelse return false;
+    if (colon == 0) return false;
+    for (text[0..colon]) |ch| if (!std.ascii.isAlphabetic(ch)) return false;
+    return true;
 }
 
 /// This returns the mouse mods to consider for link highlighting or
